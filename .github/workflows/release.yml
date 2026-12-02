@@ -40,13 +40,10 @@ jobs:
           if [ "$current" != "${{ inputs.version }}" ]; then
             npm version ${{ inputs.version }} --no-git-tag-version
           fi
-      # The npm tarball is attested before publish so its provenance
-      # describes exactly the bytes npm ships (npm --provenance below
-      # additionally provides the registry-side provenance link).
       # a `file:` dependency (the vendored engine-wasm swap path) is packed
       # into the tarball as an unresolvable spec — swap it to the published
       # range before releasing interscript
-      - name: Refuse to publish with file: dependencies
+      - name: "Refuse to publish with file: dependencies"
         run: |
           node -e "
             const d = require('./package.json').dependencies || {};
@@ -57,6 +54,9 @@ jobs:
             }
             console.log('no file: dependencies');
           "
+      # The npm tarball is attested before publish so its provenance
+      # describes exactly the bytes npm ships (npm --provenance below
+      # additionally provides the registry-side provenance link).
       - run: npm pack
       - name: Attest build provenance (npm tarball)
         continue-on-error: true
