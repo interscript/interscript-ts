@@ -1,0 +1,54 @@
+name: wasm-parity-full
+
+# interscript-ts#167 — the FULL dual-engine parity suite: every row of the
+# rs golden capture (16k rows, every corpus map) plus every corpus map's
+# own embedded tests (19k rows), host engine vs wasm engine, byte for byte,
+# and the wasm engine against the native capture it was built from.
+#
+# Not on the per-push path: the wasm instance then holds the whole corpus
+# (~380 MiB of linear memory, ~2 min). The default ci.yml runs the adapter
+# specs and the recorded subset on every pull request; this runs the whole
+# thing nightly and on dispatch.
+#
+#   gh workflow run wasm-parity-full.yml
+
+on:
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  full:
+    name: Full dual-engine parity (whole golden corpus)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Checkout maps repo
+        uses: actions/checkout@v7
+        with:
+          repository: interscript/maps
+          path: _maps
+      - name: Symlink maps into ../maps
+        run: ln -s "$PWD/_maps" "$GITHUB_WORKSPACE/../maps"
+      - name: Checkout the rs golden capture
+        uses: actions/checkout@v7
+        with:
+          repository: interscript/interscript-rs
+          path: _rs
+          sparse-checkout: tests/golden
+      - name: Symlink interscript-rs into ../interscript-rs
+        run: ln -s "$PWD/_rs" "$GITHUB_WORKSPACE/../interscript-rs"
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: npm
+      - run: npm ci
+      - name: Cold-start + footprint numbers (recorded in the job log)
+        run: npx tsx scripts/wasm-coldstart.ts
+      - name: Full parity (PARITY_FULL=1)
+        env:
+          PARITY_FULL: "1"
+        run: npx vitest run test/engine --reporter=verbose

@@ -35,6 +35,46 @@ jobs:
       - run: npm run lint
       - run: npm run format:check
 
+  # interscript-ts#167 — the dual-engine gate. The wasm engine adapter
+  # (src/engine/wasm.ts, the vendored @interscript/engine-wasm in
+  # packages/engine-wasm) against the host engine, on every pull request:
+  # the adapter specs, the in-repo fixture parity, and the recorded golden
+  # SUBSET (first 20 rows of each of the 10 parity maps) — host === wasm
+  # === the rs capture, byte for byte. The whole capture (16k rows, every
+  # map, ~380 MiB of wasm memory) replays nightly and on dispatch:
+  # .github/workflows/wasm-parity-full.yml.
+  wasm-parity:
+    name: Dual-engine parity (wasm engine, golden subset)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Checkout maps repo
+        uses: actions/checkout@v7
+        with:
+          repository: interscript/maps
+          path: _maps
+      - name: Symlink maps into ../maps
+        run: ln -s "$PWD/_maps" "$GITHUB_WORKSPACE/../maps"
+      - name: Checkout the rs golden capture
+        uses: actions/checkout@v7
+        with:
+          repository: interscript/interscript-rs
+          path: _rs
+          sparse-checkout: tests/golden
+      - name: Symlink interscript-rs into ../interscript-rs
+        run: ln -s "$PWD/_rs" "$GITHUB_WORKSPACE/../interscript-rs"
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: npm
+      # The wasm engine is vendored as a file: dependency; npm ci restores
+      # the link from the lockfile — no published package involved.
+      - run: npm ci
+      - name: Engine adapter + parity specs
+        run: npx vitest run test/engine --reporter=verbose
+      - name: Verify the vendored payload against its provenance record
+        run: node scripts/verify-engine-wasm.mjs
+
   isc-parity:
     name: ISC parser parity (all 289 maps)
     runs-on: ubuntu-latest
