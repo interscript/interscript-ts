@@ -43,6 +43,20 @@ jobs:
       # The npm tarball is attested before publish so its provenance
       # describes exactly the bytes npm ships (npm --provenance below
       # additionally provides the registry-side provenance link).
+      # a `file:` dependency (the vendored engine-wasm swap path) is packed
+      # into the tarball as an unresolvable spec — swap it to the published
+      # range before releasing interscript
+      - name: Refuse to publish with file: dependencies
+        run: |
+          node -e "
+            const d = require('./package.json').dependencies || {};
+            const bad = Object.entries(d).filter(([, v]) => String(v).startsWith('file:'));
+            if (bad.length) {
+              console.error('::error::file: dependencies would be packed unresolvable — publish @interscript/engine-wasm and swap the spec before releasing interscript\n' + bad.map(([k, v]) => k + ' -> ' + v).join('\n'));
+              process.exit(1);
+            }
+            console.log('no file: dependencies');
+          "
       - run: npm pack
       - name: Attest build provenance (npm tarball)
         continue-on-error: true
