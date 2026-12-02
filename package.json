@@ -1,7 +1,7 @@
 {
   "name": "interscript",
   "version": "6.0.0",
-  "description": "Interscript TypeScript runtime \u2014 interoperable script conversion",
+  "description": "Interscript TypeScript runtime — interoperable script conversion",
   "type": "module",
   "main": "./dist/index.js",
   "module": "./dist/index.js",
@@ -41,6 +41,7 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:parity": "vitest run test/parity",
+    "test:engine": "vitest run test/engine",
     "test:coverage": "vitest run --coverage",
     "test:bench": "vitest bench",
     "lint": "eslint src test",
@@ -81,6 +82,7 @@
     "vitest": "^5.0.0"
   },
   "dependencies": {
+    "@interscript/engine-wasm": "file:packages/engine-wasm",
     "fflate": "^0.8.3",
     "js-yaml": "^5.3.0"
   }
