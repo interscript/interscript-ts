@@ -1,0 +1,433 @@
+/**
+ * The wasm engine — `Engine` over `@interscript/engine-wasm`.
+ *
+ * The interscript-rs core (parse → build → the compiled-rule VM) compiled
+ * to WebAssembly, behind the runtime's engine contract. Maps arrive as
+ * ISC SOURCE through the same strategy list the host engine takes: the
+ * adapter consults each strategy's `source` channel (see
+ * `SourceProvidingStrategy`), walks the dependency closure with the
+ * engine's own pure `mapDependencies`, and hands the closure to
+ * `loadBundle`, which orders it dependency-first.
+ *
+ * Loading is lazy and per closure: nothing is parsed until a map is
+ * addressed, and only the maps a call needs (minus the ones already in
+ * the instance) are loaded. That is deliberate — wasm linear memory never
+ * shrinks and runs ~150–250 B per byte of the largest map source parsed
+ * in the instance (the whole corpus needs ~380 MiB; one 10-map closure
+ * ~53 MiB; see docs/WASM-ENGINE.md). One `WasmEngine` = one wasm `Engine`
+ * = one memory arena: hold one per tenant or per curated map set and
+ * `dispose()` it to free the arena. Never point one at the whole corpus
+ * in a memory-capped isolate.
+ *
+ * Gaps vs the host engine, by construction of the wasm facade:
+ *   - `reverse()` throws `UnsupportedOperationError` (no reverse in the
+ *     facade) — reverse mode is host-only.
+ *   - ML funcall maps (rababa / secryst) fail to load in wasm
+ *     (`unsupported: …` → `IscLoadError`); the host runs them through
+ *     `transliterateAsync`.
+ *   - the ruby reverse-name load fallback (`loadMap("x-Latn-Cyrl-y")`
+ *     serving the reverse of `x-Cyrl-Latn-y`) needs a reverse too — a
+ *     missing map is a `MapNotFoundError`.
+ */
+
+import type { DetectionResult, DetectOptions, SystemCode } from "../types.js"
+import type { LoadStrategy } from "../loader.js"
+import {
+  DependencyMissingError,
+  MapLogicError,
+  MapNotFoundError,
+  SystemConversionError,
+  UnsupportedOperationError,
+} from "../errors.js"
+import { IscLoadError } from "../isc/types.js"
+import { detectCandidates } from "../detector.js"
+import {
+  type Engine,
+  type EngineMapInfo,
+  type LoadedMap,
+  type SourceStrategy,
+  sourceOf,
+} from "./types.js"
+import {
+  bootWasmModule,
+  bootWasmModuleSync,
+  type WasmEngineInstance,
+  type WasmEngineModule,
+} from "./module.js"
+
+export interface WasmEngineOptions {
+  /**
+   * The SAME strategies list the host engine takes. Only strategies with a
+   * source channel are consulted (`iscStrategy`, `iscBundledStrategy`); a
+   * JSON-IR strategy has no ISC source and is skipped.
+   */
+  readonly strategies?: readonly LoadStrategy[]
+  /** Source strategies directly, when no CompiledMap-producing strategy is involved. */
+  readonly sources?: readonly SourceStrategy[]
+  /**
+   * An initialised engine module — the browser / workerd path, where the
+   * bytes arrive through the platform (a fetched `ArrayBuffer`, a bundler's
+   * `CompiledWasm` import): the consumer runs `initSync` / `init` and hands
+   * the namespace over. Without it, the adapter boots the vendored module
+   * itself (Node: `initSync` over pre-read bytes).
+   */
+  readonly module?: WasmEngineModule
+  /** Async bootstrap when `module` is absent and the platform needs a fetch. */
+  readonly loadModule?: () => Promise<WasmEngineModule>
+  /**
+   * Pre-packed closures — `iscrs bundle` documents — loaded into the
+   * engine before any strategy is consulted. The worker shape: one curated,
+   * self-contained bundle per isolate, no per-request loading.
+   */
+  readonly bundles?: readonly string[]
+}
+
+const BUNDLE_FORMAT = "interscript-isc-bundle"
+const MAP_LOGIC_PREFIX = "map logic error: "
+const NOT_LOCATED_PREFIX = "couldn't locate map"
+
+/**
+ * Translate an engine error message into the typed hierarchy. The wasm
+ * boundary carries `Display` strings of the rs `Error` enum (interscript-rs
+ * `src/error.rs`); the prefixes are that enum's, one branch per class.
+ * Anything else is a map that could not be built (parse failed /
+ * unsupported / dependency cycle): the class the host's ISC loader raises
+ * for a bad source. Callers prefix the map name where the message lacks it.
+ */
+function engineError(message: string, systemCode: SystemCode): Error {
+  if (message.startsWith(NOT_LOCATED_PREFIX)) return new MapNotFoundError(systemCode)
+  if (message.startsWith(MAP_LOGIC_PREFIX))
+    return new MapLogicError(message.slice(MAP_LOGIC_PREFIX.length))
+  return new IscLoadError(message)
+}
+
+function messageOf(e: unknown): string {
+  return e instanceof Error ? e.message : String(e)
+}
+
+function isThenable(value: unknown): value is Promise<unknown> {
+  return typeof (value as Promise<unknown> | undefined)?.then === "function"
+}
+
+export class WasmEngine implements Engine {
+  readonly kind = "wasm" as const
+
+  private readonly sources: readonly SourceStrategy[]
+  private readonly moduleOption: WasmEngineModule | undefined
+  private readonly loadModuleOption: (() => Promise<WasmEngineModule>) | undefined
+  private readonly bundles: readonly string[]
+  private core: WasmEngineInstance | undefined
+  private disposed = false
+
+  constructor(opts: WasmEngineOptions = {}) {
+    const fromStrategies = (opts.strategies ?? [])
+      .map(sourceOf)
+      .filter((s): s is SourceStrategy => s !== undefined)
+    this.sources = [...(opts.sources ?? []), ...fromStrategies]
+    this.moduleOption = opts.module
+    this.loadModuleOption = opts.loadModule
+    this.bundles = opts.bundles ?? []
+  }
+
+  /** The crate version behind the engine (`version()` of the binary). */
+  version(): string {
+    return this.module().version()
+  }
+
+  /**
+   * Linear memory currently reserved by the wasm instance, in bytes —
+   * the high-water mark of every map parsed so far; it never shrinks.
+   * `undefined` when the module cannot report it.
+   */
+  memoryBytes(): number | undefined {
+    return this.module().memoryBytes?.()
+  }
+
+  /** Whether the wasm `Engine` instance exists (first use boots it). */
+  isBooted(): boolean {
+    return this.core !== undefined
+  }
+
+  /** Release the wasm `Engine`. The instance's linear memory goes with it. */
+  dispose(): void {
+    if (this.disposed) return
+    this.core?.free()
+    this.core = undefined
+    this.disposed = true
+  }
+
+  // --------------------------------------------------------------------
+  // Loading
+  // --------------------------------------------------------------------
+
+  loadMap(systemCode: SystemCode): LoadedMap {
+    const core = this.liveCore()
+    if (!core.hasMap(systemCode)) this.commit(core, systemCode, this.resolveClosureSync(systemCode))
+    return this.info(core, systemCode)
+  }
+
+  async loadMapAsync(systemCode: SystemCode): Promise<LoadedMap> {
+    const core = await this.boot()
+    if (!core.hasMap(systemCode)) {
+      this.commit(core, systemCode, await this.resolveClosureAsync(systemCode))
+    }
+    return this.info(core, systemCode)
+  }
+
+  /** Maps in the instance, dependencies included. */
+  loadedMaps(): readonly SystemCode[] {
+    return this.core?.mapNames() ?? []
+  }
+
+  // --------------------------------------------------------------------
+  // Execution
+  // --------------------------------------------------------------------
+
+  transliterate(systemCode: SystemCode, input: string, stage: string, language?: string): string {
+    const core = this.liveCore()
+    this.loadMap(systemCode)
+    return this.run(core, systemCode, input, stage, language)
+  }
+
+  async transliterateAsync(
+    systemCode: SystemCode,
+    input: string,
+    stage: string,
+    language?: string,
+  ): Promise<string> {
+    await this.loadMapAsync(systemCode)
+    return this.run(this.liveCore(), systemCode, input, stage, language)
+  }
+
+  reverse(): never {
+    throw new UnsupportedOperationError(
+      "reverse mode is not available on the wasm engine (the @interscript/engine-wasm " +
+        "facade has no reverse); use the host engine",
+    )
+  }
+
+  detect(
+    input: string,
+    output: string,
+    opts: DetectOptions = {},
+    knownMaps?: Iterable<SystemCode>,
+  ): DetectionResult[] {
+    const candidates = [...(knownMaps ?? opts.systems ?? this.loadedMaps())]
+    return detectCandidates(
+      input,
+      output,
+      candidates,
+      (code) => this.transliterate(code, input, "main"),
+      opts,
+    )
+  }
+
+  async detectAsync(
+    input: string,
+    output: string,
+    opts: DetectOptions = {},
+  ): Promise<DetectionResult[]> {
+    const core = await this.boot()
+    const candidates = [...(opts.systems ?? core.mapNames())]
+    for (const code of candidates) {
+      try {
+        await this.loadMapAsync(code)
+      } catch {
+        // not loadable through the configured sources: skipped, exactly as
+        // the sync detector skips a map it cannot run
+      }
+    }
+    return detectCandidates(
+      input,
+      output,
+      candidates,
+      (code) => this.transliterate(code, input, "main"),
+      opts,
+    )
+  }
+
+  // --------------------------------------------------------------------
+  // Internals
+  // --------------------------------------------------------------------
+
+  private assertLive(): void {
+    if (this.disposed) throw new Error("this wasm engine was disposed; create a new one")
+  }
+
+  /** The synchronously-booted instance (the Node path), booting on first use. */
+  private liveCore(): WasmEngineInstance {
+    this.assertLive()
+    if (this.core) return this.core
+    return this.start(this.module())
+  }
+
+  private async boot(): Promise<WasmEngineInstance> {
+    this.assertLive()
+    if (this.core) return this.core
+    if (this.moduleOption) return this.start(this.moduleOption)
+    if (this.loadModuleOption) return this.start(await this.loadModuleOption())
+    return this.start(await bootWasmModule())
+  }
+
+  /** The module for the sync path: the consumer's, or the vendored one (boots it). */
+  private module(): WasmEngineModule {
+    return this.moduleOption ?? bootWasmModuleSync()
+  }
+
+  private start(mod: WasmEngineModule): WasmEngineInstance {
+    const core = new mod.Engine()
+    this.core = core
+    for (const json of this.bundles) this.commitBundle(core, json, "(bundle)")
+    return core
+  }
+
+  private run(
+    core: WasmEngineInstance,
+    systemCode: SystemCode,
+    input: string,
+    stage: string,
+    language: string | undefined,
+  ): string {
+    try {
+      return core.transliterateStage(systemCode, stage, input, language ?? null)
+    } catch (e) {
+      // The boundary throws the rs `Display` string: typed by prefix. An
+      // `Error` here is a runtime failure (a wasm panic, a JS bug) — wrapped
+      // exactly as the host engine wraps one.
+      if (e instanceof Error) {
+        throw new SystemConversionError(`Transliteration failed for ${systemCode}: ${e.message}`, {
+          cause: e,
+        })
+      }
+      throw engineError(messageOf(e), systemCode)
+    }
+  }
+
+  private info(core: WasmEngineInstance, systemCode: SystemCode): EngineMapInfo {
+    const info = core.mapInfo(systemCode)
+    if (!info) throw new MapNotFoundError(systemCode)
+    const out: EngineMapInfo = {
+      systemCode: info.systemCode,
+      stages: info.stages,
+      rulesets: info.rulesets,
+      dependencies: info.dependencies,
+      tests: info.tests,
+      ...(info.languages.length > 0 ? { languages: [...info.languages] } : {}),
+    }
+    return out
+  }
+
+  /**
+   * The not-yet-loaded closure of `systemCode`, sources resolved
+   * synchronously. A strategy returning a Promise is a miss here — the
+   * root then raises `MapNotFoundError` with the async hint.
+   */
+  private resolveClosureSync(systemCode: SystemCode): Map<string, string> {
+    const walk = this.walkOf(systemCode)
+    let sawAsync = false
+    for (let code = walk.next(); code !== undefined; code = walk.next()) {
+      let source: string | undefined
+      for (const strategy of this.sources) {
+        const found = strategy(code)
+        if (isThenable(found)) {
+          sawAsync = true
+          continue
+        }
+        if (found !== undefined) {
+          source = found
+          break
+        }
+      }
+      if (source === undefined) throw this.miss(systemCode, code, sawAsync)
+      walk.visit(code, source)
+    }
+    return walk.closure
+  }
+
+  private async resolveClosureAsync(systemCode: SystemCode): Promise<Map<string, string>> {
+    const walk = this.walkOf(systemCode)
+    for (let code = walk.next(); code !== undefined; code = walk.next()) {
+      let source: string | undefined
+      for (const strategy of this.sources) {
+        const found = await strategy(code)
+        if (found !== undefined) {
+          source = found
+          break
+        }
+      }
+      if (source === undefined) throw this.miss(systemCode, code, false)
+      walk.visit(code, source)
+    }
+    return walk.closure
+  }
+
+  /**
+   * A closure walk in progress: BFS over declared dependencies, skipping
+   * maps the instance already holds. Insertion order is the walk order;
+   * `loadBundle` orders the build itself.
+   */
+  private walkOf(root: SystemCode): {
+    readonly closure: Map<string, string>
+    next(): SystemCode | undefined
+    visit(code: SystemCode, source: string): void
+  } {
+    const mod = this.module()
+    const core = this.liveCore()
+    const closure = new Map<string, string>()
+    const seen = new Set<SystemCode>([root])
+    const queue: SystemCode[] = [root]
+    return {
+      closure,
+      next: () => queue.shift(),
+      visit: (code, source) => {
+        closure.set(code, source)
+        let deps: string[]
+        try {
+          deps = mod.mapDependencies(source)
+        } catch (e) {
+          // the source does not parse — the engine cannot even walk it
+          throw engineError(`${code}: ${messageOf(e)}`, code)
+        }
+        for (const dep of deps) {
+          if (seen.has(dep) || core.hasMap(dep)) continue
+          seen.add(dep)
+          queue.push(dep)
+        }
+      },
+    }
+  }
+
+  /** A missing ROOT is `MapNotFoundError`; a missing dependency names itself. */
+  private miss(root: SystemCode, code: SystemCode, sawAsync: boolean): Error {
+    if (code !== root) return new DependencyMissingError(code)
+    return new MapNotFoundError(root, { asyncLoadersConfigured: sawAsync })
+  }
+
+  /** Load a resolved closure (`{name: source}`) into the instance. */
+  private commit(core: WasmEngineInstance, root: SystemCode, closure: Map<string, string>): void {
+    if (closure.size === 0) return
+    const bundle = JSON.stringify({
+      format: BUNDLE_FORMAT,
+      version: 1,
+      maps: Object.fromEntries(closure),
+    })
+    this.commitBundle(core, bundle, root)
+  }
+
+  private commitBundle(core: WasmEngineInstance, json: string, root: SystemCode): void {
+    const report = core.loadBundle(json)
+    if (report.ok) return
+    // Per-map tolerant on the rs side, loud here: the host's loader throws
+    // on a map that does not build. Prefer the failure of the map that was
+    // asked for; a dependency's failure row names itself.
+    const failures = report.failures
+    const own = failures.find((f) => f.startsWith(`${root}: `))
+    // A failure row is `"map name: error"` — the name stays in the message.
+    throw engineError(own ?? failures[0] ?? `${root}: bundle did not load`, root)
+  }
+}
+
+/** `configure({ engine: wasmEngine({ strategies: [...] }) })`. */
+export function wasmEngine(opts: WasmEngineOptions = {}): WasmEngine {
+  return new WasmEngine(opts)
+}

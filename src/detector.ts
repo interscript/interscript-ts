@@ -47,6 +47,43 @@ function globToRegExp(pattern: string): RegExp {
 }
 
 /**
+ * Rank `candidates` by how well running `input` through each explains
+ * `output` — the engine-agnostic core of detection. `run` is one
+ * transliteration of `input` through a system (the host engine runs the
+ * map's `main` stage; the wasm engine calls into its instance). A
+ * candidate whose run raises an `InterscriptError` is skipped; anything
+ * else is a bug and propagates.
+ */
+export function detectCandidates(
+  input: string,
+  output: string,
+  candidates: Iterable<SystemCode>,
+  run: (systemCode: SystemCode) => string,
+  opts: DetectOptions = {},
+): DetectionResult[] {
+  const results: DetectionResult[] = []
+  const filter = opts.mapPattern ? globToRegExp(opts.mapPattern) : null
+
+  for (const systemCode of candidates) {
+    if (filter && !filter.test(systemCode)) continue
+
+    let transliterated: string
+    try {
+      transliterated = run(systemCode)
+    } catch (e) {
+      if (e instanceof InterscriptError) continue
+      throw e
+    }
+    results.push({
+      mapName: systemCode,
+      distance: levenshtein(transliterated, output),
+    })
+  }
+
+  return results.sort((a, b) => a.distance - b.distance)
+}
+
+/**
  * Run detect against every map the loader knows. Caller may pass an
  * explicit `knownMaps` iterable to restrict the scan (e.g. a curated
  * shortlist for performance).
@@ -58,28 +95,14 @@ export function detectInMaps(
   opts: DetectOptions = {},
   knownMaps?: Iterable<SystemCode>,
 ): DetectionResult[] {
-  const candidates: DetectionResult[] = []
-  const filter = opts.mapPattern ? globToRegExp(opts.mapPattern) : null
   const systems = knownMaps ?? opts.systems ?? loader.loadedMaps()
-
-  for (const systemCode of systems) {
-    if (filter && !filter.test(systemCode)) continue
-
-    let transliterated: string
-    try {
-      const map = loader.load(systemCode)
-      transliterated = executeStage(map, "main", input, loader)
-    } catch (e) {
-      if (e instanceof InterscriptError) continue
-      throw e
-    }
-    candidates.push({
-      mapName: systemCode,
-      distance: levenshtein(transliterated, output),
-    })
-  }
-
-  return candidates.sort((a, b) => a.distance - b.distance)
+  return detectCandidates(
+    input,
+    output,
+    systems,
+    (systemCode) => executeStage(loader.load(systemCode), "main", input, loader),
+    opts,
+  )
 }
 
 /**

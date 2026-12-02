@@ -11,7 +11,7 @@
  */
 
 import type { CompiledMap, SystemCode } from "../types.js"
-import type { LoadStrategy } from "../loader.js"
+import type { SourceProvidingStrategy, SourceStrategy } from "../loader.js"
 import { parseIsc } from "./parser.js"
 import { iscToCompiledMap } from "./converter.js"
 import { requiredDependencyDocs, type DependencyDocResolver } from "./expand.js"
@@ -27,10 +27,14 @@ export interface IscStrategyOptions {
   readonly bundled?: Record<string, string>
 }
 
-export function iscStrategy(opts: IscStrategyOptions): LoadStrategy {
+/**
+ * The fetch side of `iscStrategy`, on its own: the source channel the
+ * wasm engine consumes (`wasmEngine({ strategies: [iscStrategy(...)] })`
+ * reads it through `sourceOf`). Bundled sources shadow fetched ones.
+ */
+export function iscSourceLoader(opts: IscStrategyOptions): SourceStrategy {
   const fetchFn = opts.fetchFn ?? fetch.bind(globalThis)
-
-  const fetchSource = async (code: SystemCode): Promise<string | undefined> => {
+  return async (code: SystemCode): Promise<string | undefined> => {
     if (opts.bundled && opts.bundled[code]) return opts.bundled[code]
     try {
       const res = await fetchFn(`${opts.baseUrl}/${code}.isc`)
@@ -40,8 +44,12 @@ export function iscStrategy(opts: IscStrategyOptions): LoadStrategy {
       return undefined
     }
   }
+}
 
-  return async (code: SystemCode): Promise<CompiledMap | undefined> => {
+export function iscStrategy(opts: IscStrategyOptions): SourceProvidingStrategy {
+  const fetchSource = iscSourceLoader(opts)
+
+  const compile = async (code: SystemCode): Promise<CompiledMap | undefined> => {
     const source = await fetchSource(code)
     if (!source) return undefined
 
@@ -67,13 +75,16 @@ export function iscStrategy(opts: IscStrategyOptions): LoadStrategy {
     const json = iscToCompiledMap(doc, { resolveDependency })
     return normaliseMap(json)
   }
+  // One strategy, two channels: the compiled map for the host engine,
+  // the raw source for the wasm engine.
+  return Object.assign(compile, { source: fetchSource })
 }
 
 /**
  * Synchronous strategy for pre-loaded ISC sources.
  * Use in Node.js (read files from disk) or with bundled sources.
  */
-export function iscBundledStrategy(sources: Record<string, string>): LoadStrategy {
+export function iscBundledStrategy(sources: Record<string, string>): SourceProvidingStrategy {
   const parsedCache = new Map<string, IscDocument>()
   const resolveDependency: DependencyDocResolver = (target) => {
     if (parsedCache.has(target)) return parsedCache.get(target)
@@ -83,11 +94,14 @@ export function iscBundledStrategy(sources: Record<string, string>): LoadStrateg
     parsedCache.set(target, doc)
     return doc
   }
-  return (code: SystemCode): CompiledMap | undefined => {
+  const compile = (code: SystemCode): CompiledMap | undefined => {
     const source = sources[code]
     if (!source) return undefined
     const doc = parseIsc(source, `${code}.isc`)
     const json = iscToCompiledMap(doc, { resolveDependency })
     return normaliseMap(json)
   }
+  // The dictionary IS the source channel — the wasm engine reads it
+  // synchronously, so a sync call path works end to end there too.
+  return Object.assign(compile, { source: (code: SystemCode): string | undefined => sources[code] })
 }

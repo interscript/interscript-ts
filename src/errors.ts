@@ -38,3 +38,11 @@ export class DependencyMissingError extends InterscriptError {
     this.dependency = dependency
   }
 }
+
+/**
+ * An operation the configured engine does not implement — e.g. reverse
+ * mode on the wasm engine (the `@interscript/engine-wasm` facade exposes
+ * no reverse). Distinct from `MapLogicError`: nothing is wrong with the
+ * map; the engine is the wrong tool for that call.
+ */
+export class UnsupportedOperationError extends InterscriptError {}

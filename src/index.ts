@@ -6,22 +6,20 @@
  *   - loadMap(systemCode)
  *   - detect(input, output)
  *
- * The runtime is configured with a MapLoader. Callers can supply their
- * own (e.g. for browser fetch, for fs reads) without modifying the
- * interpreter (OCP).
+ * The runtime is configured with a map loader (`strategies`) and an
+ * execution engine. Callers can supply their own strategies (e.g. for
+ * browser fetch, for fs reads) without modifying the interpreter (OCP),
+ * and select the engine: the host TypeScript executor (default) or the
+ * interscript-rs core compiled to WebAssembly (`wasmEngine`, see
+ * docs/WASM-ENGINE.md). The runtime below holds no engine logic — it
+ * applies the default stage and delegates.
  */
 
-import type { CompiledMap, DetectionResult, DetectOptions, SystemCode } from "./types.js"
-import { MapLoader, type LoadStrategy } from "./loader.js"
-import { executeStage, executeStageAsync } from "./runtime/interpreter.js"
-import {
-  DependencyMissingError,
-  InterscriptError,
-  MapNotFoundError,
-  SystemConversionError,
-} from "./errors.js"
-import { detectInMaps, detectInMapsAsync } from "./detector.js"
-import { reverseMap, reverseName } from "./reverse.js"
+import type { DetectionResult, DetectOptions, SystemCode } from "./types.js"
+import type { LoadStrategy } from "./loader.js"
+import { HostEngine } from "./engine/host.js"
+import { WasmEngine } from "./engine/wasm.js"
+import type { Engine, LoadedMap } from "./engine/types.js"
 
 export {
   InterscriptError,
@@ -29,6 +27,7 @@ export {
   SystemConversionError,
   DependencyMissingError,
   MapLogicError,
+  UnsupportedOperationError,
 } from "./errors.js"
 export type {
   CompiledMap,
@@ -62,7 +61,12 @@ export type { LoadStrategy, MapLoader } from "./loader.js"
 // (CLI, server tests) should import directly from `./loaders.node.js`.
 export { normaliseMap, bundledStrategy } from "./loaders.js"
 export { httpStrategy, type HttpStrategyOptions } from "./http-loader.js"
-export { iscStrategy, iscBundledStrategy, type IscStrategyOptions } from "./isc/loader.js"
+export {
+  iscStrategy,
+  iscBundledStrategy,
+  iscSourceLoader,
+  type IscStrategyOptions,
+} from "./isc/loader.js"
 export type {
   IscDocument,
   IscItem,
@@ -79,134 +83,75 @@ export { iscToCompiledMap, type IscToCompiledMapOptions } from "./isc/converter.
 export { expandDocument, requiredDependencyDocs, type DependencyDocResolver } from "./isc/expand.js"
 export { reverseName, reverseMap } from "./reverse.js"
 export { setRababaConfig, resetRababaConfigs, type RababaConfigEntry } from "./stdlib/ml.js"
+export { isCompiledMap } from "./engine/types.js"
+export type {
+  Engine,
+  EngineMapInfo,
+  LoadedMap,
+  SourceStrategy,
+  SourceProvidingStrategy,
+} from "./engine/types.js"
+export { sourceOf } from "./loader.js"
+export { WasmEngine, wasmEngine, type WasmEngineOptions } from "./engine/wasm.js"
+export type { WasmEngineModule, WasmEngineInstance } from "./engine/module.js"
 
 export interface InterscriptConfig {
   /** Strategies consulted in order when loading a map. */
   readonly strategies?: LoadStrategy[]
   /** Default stage to execute if not specified. Default: "main". */
   readonly defaultStage?: string
+  /**
+   * The execution engine (interscript-ts#167). `"host"` (default; also
+   * what an omitted option means) is the TypeScript parser + RegExp
+   * executor over `strategies`. `"wasm"` is the interscript-rs core
+   * compiled to WebAssembly over the SAME strategies list (their source
+   * channels), or pass a `wasmEngine(...)` instance to configure it
+   * (pre-packed bundles, a platform-initialised module, ...). The host
+   * engine stays the default until the wasm engine reaches full parity.
+   */
+  readonly engine?: Engine | "host" | "wasm"
 }
 
 const DEFAULT_STAGE = "main"
 
+/** Resolve the configured engine selection into an `Engine`. */
+function selectEngine(config: InterscriptConfig): Engine {
+  const engine = config.engine
+  if (engine === undefined || engine === "host") return new HostEngine(config.strategies ?? [])
+  if (engine === "wasm") return new WasmEngine({ strategies: config.strategies ?? [] })
+  return engine
+}
+
 class InterscriptRuntime {
-  private readonly loader: MapLoader
+  private readonly _engine: Engine
   private readonly defaultStage: string
 
   constructor(config: InterscriptConfig = {}) {
-    this.loader = new MapLoader(config.strategies ?? [])
+    this._engine = selectEngine(config)
     this.defaultStage = config.defaultStage ?? DEFAULT_STAGE
+  }
+
+  /** The configured engine (`kind` tells host from wasm). */
+  get engine(): Engine {
+    return this._engine
   }
 
   /**
    * Pre-load a map so subsequent transliterate() calls are fast.
    * Throws MapNotFoundError if the map can't be located.
    *
-   * Carries the ruby `Interscript::DSL.parse` reverse-name fallback: a
-   * missing map whose reverse-named sibling exists loads that sibling
-   * and returns its reverse (cached under the requested code).
+   * Host engine: returns the compiled map (with the ruby
+   * `Interscript::DSL.parse` reverse-name fallback). Wasm engine: loads
+   * the map's closure into the wasm instance and returns its descriptor.
    */
-  loadMap(systemCode: SystemCode): CompiledMap {
-    try {
-      return this.loadMapWithDeps(systemCode)
-    } catch (e) {
-      if (e instanceof MapNotFoundError) return this.loadReversedFallback(systemCode, e)
-      throw e
-    }
+  loadMap(systemCode: SystemCode): LoadedMap {
+    return this._engine.loadMap(systemCode)
   }
 
-  /** Load a map and warm its direct dependencies (shared by both load
-   * paths so the sync executor can resolve them without awaiting). */
-  private loadMapWithDeps(systemCode: SystemCode): CompiledMap {
-    const map = this.loader.load(systemCode)
-    for (const dep of map.dependencies) {
-      try {
-        this.loader.load(dep)
-      } catch (e) {
-        if (e instanceof MapNotFoundError) {
-          throw new DependencyMissingError(dep)
-        }
-        throw e
-      }
-    }
-    return map
-  }
-
-  /**
-   * Ruby DSL.parse fallback: `locate(map)` failed, so try
-   * `reverse_name(map)` and return the reversed document. Re-raises the
-   * original error when the fallback name is identical or also missing.
-   */
-  private loadReversedFallback(systemCode: SystemCode, original: MapNotFoundError): CompiledMap {
-    const fallback = reverseName(systemCode)
-    if (fallback === systemCode) throw original
-    let forward: CompiledMap
-    try {
-      forward = this.loadMapWithDeps(fallback)
-    } catch (e) {
-      if (e instanceof MapNotFoundError) throw original
-      throw e
-    }
-    const reversed = reverseMap(forward)
-    // Ruby caches the reversed document under the requested name.
-    this.loader.register(systemCode, reversed)
-    return reversed
-  }
-
-  /**
-   * Async pre-load. Required when async strategies (HTTP) are configured
-   * and the map isn't already cached.
-   *
-   * Recursively loads all transitive dependencies so the synchronous
-   * execution path can resolve deps without awaiting.
-   */
-  async loadMapAsync(systemCode: SystemCode): Promise<CompiledMap> {
-    try {
-      return await this.loadMapAsyncWithDeps(systemCode)
-    } catch (e) {
-      if (e instanceof MapNotFoundError) {
-        // Same reverse-name fallback as the sync path (ruby DSL.parse).
-        const fallback = reverseName(systemCode)
-        if (fallback !== systemCode) {
-          try {
-            const forward = await this.loadMapAsyncWithDeps(fallback)
-            const reversed = reverseMap(forward)
-            this.loader.register(systemCode, reversed)
-            return reversed
-          } catch (e2) {
-            if (e2 instanceof MapNotFoundError) throw e
-            throw e2
-          }
-        }
-      }
-      throw e
-    }
-  }
-
-  private async loadMapAsyncWithDeps(systemCode: SystemCode): Promise<CompiledMap> {
-    const map = await this.loader.loadAsync(systemCode)
-    // Recursively load every transitive dep. The synchronous executor
-    // calls loader.load() during execution and can't await async
-    // strategies — so we preload the entire closure upfront.
-    const seen = new Set<SystemCode>()
-    const queue: SystemCode[] = [...map.dependencies]
-    while (queue.length > 0) {
-      const dep = queue.shift()!
-      if (seen.has(dep)) continue
-      seen.add(dep)
-      try {
-        const depMap = await this.loader.loadAsync(dep)
-        for (const d of depMap.dependencies) {
-          if (!seen.has(d)) queue.push(d)
-        }
-      } catch (e) {
-        if (e instanceof MapNotFoundError) {
-          throw new DependencyMissingError(dep)
-        }
-        throw e
-      }
-    }
-    return map
+  /** Async pre-load. Required when async strategies (HTTP) are configured
+   * and the map isn't already cached. */
+  loadMapAsync(systemCode: SystemCode): Promise<LoadedMap> {
+    return this._engine.loadMapAsync(systemCode)
   }
 
   /**
@@ -219,17 +164,7 @@ class InterscriptRuntime {
    * undeclared), every guarded rule is inert.
    */
   transliterate(systemCode: SystemCode, input: string, stage?: string, language?: string): string {
-    try {
-      const map = this.loadMap(systemCode)
-      const stageName = stage ?? this.defaultStage
-      return executeStage(map, stageName, input, this.loader, language)
-    } catch (e) {
-      if (e instanceof InterscriptError) throw e
-      throw new SystemConversionError(
-        `Transliteration failed for ${systemCode}: ${(e as Error).message}`,
-        { cause: e },
-      )
-    }
+    return this._engine.transliterate(systemCode, input, stage ?? this.defaultStage, language)
   }
 
   /**
@@ -238,72 +173,29 @@ class InterscriptRuntime {
    * Also handles ML-powered maps (rababa, secryst) — use this instead
    * of transliterate() for any map that might contain ML funcalls.
    */
-  async transliterateAsync(
+  transliterateAsync(
     systemCode: SystemCode,
     input: string,
     stage?: string,
     language?: string,
   ): Promise<string> {
-    try {
-      const map = await this.loadMapAsync(systemCode)
-      const stageName = stage ?? this.defaultStage
-      return await executeStageAsync(map, stageName, input, this.loader, language)
-    } catch (e) {
-      if (e instanceof InterscriptError) throw e
-      throw new SystemConversionError(
-        `Transliteration failed for ${systemCode}: ${(e as Error).message}`,
-        { cause: e },
-      )
-    }
+    return this._engine.transliterateAsync(systemCode, input, stage ?? this.defaultStage, language)
   }
 
   /**
    * Reverse-mode transliteration — the `iscrs reverse` analog: load the
-   * map, reverse it (mirroring rs `reverse_document`, which recursively
-   * reverses embedded dependency documents — here the whole dependency
-   * closure is reversed and served to execution), then run one stage of
-   * the reversed document.
+   * map, reverse the document (mirroring rs `reverse_document`, which
+   * recursively reverses embedded dependency documents — here the whole
+   * dependency closure is reversed and served to execution), then run one
+   * stage of the reversed document. Host engine only.
    */
   reverse(systemCode: SystemCode, input: string, stage?: string, language?: string): string {
-    const map = this.loadMap(systemCode)
-
-    // rs: dependency documents reverse with the parent. Memoized
-    // closure walk — cycles recurse in rs/ruby too, only repeat work
-    // is skipped here.
-    const reversedDeps = new Map<SystemCode, CompiledMap>()
-    const collect = (m: CompiledMap): void => {
-      for (const dep of m.dependencies) {
-        if (reversedDeps.has(dep)) continue
-        let depMap: CompiledMap
-        try {
-          depMap = this.loader.load(dep)
-        } catch (e) {
-          if (e instanceof MapNotFoundError) throw new DependencyMissingError(dep)
-          throw e
-        }
-        reversedDeps.set(dep, reverseMap(depMap))
-        collect(depMap)
-      }
-    }
-    collect(map)
-
-    const reversed = reverseMap(map)
-    // Serve the reversed dependency documents under their original
-    // names (run rules reference the forward names).
-    const depLoader = new MapLoader([])
-    for (const [code, depReversed] of reversedDeps) depLoader.register(code, depReversed)
-    const stageName = stage ?? this.defaultStage
-    return executeStage(reversed, stageName, input, depLoader, language)
+    return this._engine.reverse(systemCode, input, stage ?? this.defaultStage, language)
   }
 
-  /** List all maps currently loaded in the cache. */
+  /** List all maps currently loaded in the engine. */
   loadedMaps(): readonly SystemCode[] {
-    return this.loader.loadedMaps()
-  }
-
-  /** Direct loader access (for detector + advanced use). */
-  getLoader(): MapLoader {
-    return this.loader
+    return this._engine.loadedMaps()
   }
 
   /**
@@ -319,23 +211,18 @@ class InterscriptRuntime {
     opts: DetectOptions = {},
     knownMaps?: Iterable<SystemCode>,
   ): DetectionResult[] {
-    return detectInMaps(input, output, this.loader, opts, knownMaps)
+    return this._engine.detect(input, output, opts, knownMaps)
   }
 
   /** Async detection — loads candidates through `loadMapAsync`. */
-  async detectAsync(
-    input: string,
-    output: string,
-    opts: DetectOptions = {},
-  ): Promise<DetectionResult[]> {
-    // The runtime's dep-aware loader, so maps with dependencies load whole.
-    return detectInMapsAsync(input, output, this.loader, opts, (code) => this.loadMapAsync(code))
+  detectAsync(input: string, output: string, opts: DetectOptions = {}): Promise<DetectionResult[]> {
+    return this._engine.detectAsync(input, output, opts)
   }
 }
 
 let defaultRuntime: InterscriptRuntime | undefined
 
-/** Configure the default runtime with custom strategies. */
+/** Configure the default runtime with custom strategies / engine. */
 export function configure(config: InterscriptConfig): void {
   defaultRuntime = new InterscriptRuntime(config)
 }
@@ -345,6 +232,11 @@ function runtime(): InterscriptRuntime {
     defaultRuntime = new InterscriptRuntime()
   }
   return defaultRuntime
+}
+
+/** The default runtime's engine (`kind` is `"host"` or `"wasm"`). */
+export function engine(): Engine {
+  return runtime().engine
 }
 
 /** Public API — mirrors Interscript.transliterate from Ruby. */
@@ -384,13 +276,17 @@ export function reverse(
   return runtime().reverse(systemCode, input, stage, language)
 }
 
-/** Public API — mirrors Interscript.load. */
-export function loadMap(systemCode: SystemCode): CompiledMap {
+/**
+ * Public API — mirrors Interscript.load. Pre-loads a map into the
+ * configured engine. The host engine returns its `CompiledMap`; the wasm
+ * engine an `EngineMapInfo` descriptor (`isCompiledMap` tells them apart).
+ */
+export function loadMap(systemCode: SystemCode): LoadedMap {
   return runtime().loadMap(systemCode)
 }
 
 /** Async version — needed when async strategies may be used. */
-export function loadMapAsync(systemCode: SystemCode): Promise<CompiledMap> {
+export function loadMapAsync(systemCode: SystemCode): Promise<LoadedMap> {
   return runtime().loadMapAsync(systemCode)
 }
 

@@ -22,6 +22,33 @@ export type LoadStrategy = (
   systemCode: SystemCode,
 ) => CompiledMap | undefined | Promise<CompiledMap | undefined>
 
+/**
+ * A map SOURCE strategy — the loading contract of an engine that consumes
+ * ISC source text (the wasm engine, `./engine/wasm.ts`). Shape for shape
+ * the same as `LoadStrategy`: ordered, sync or async, `undefined` = this
+ * strategy does not have the map.
+ */
+export type SourceStrategy = (
+  systemCode: SystemCode,
+) => string | undefined | Promise<string | undefined>
+
+/**
+ * A `LoadStrategy` that can also serve the raw ISC source it compiles —
+ * `iscStrategy` / `iscBundledStrategy`. The wasm engine reads `.source`
+ * from a strategies list, so ONE list serves either engine. A JSON-IR
+ * strategy (`bundledStrategy`, `httpStrategy`, `filesystemStrategy`) has
+ * no source and is skipped there.
+ */
+export interface SourceProvidingStrategy extends LoadStrategy {
+  readonly source: SourceStrategy
+}
+
+/** The raw source channel behind a strategy, when it has one. */
+export function sourceOf(strategy: LoadStrategy): SourceStrategy | undefined {
+  const candidate = (strategy as Partial<SourceProvidingStrategy>).source
+  return typeof candidate === "function" ? candidate : undefined
+}
+
 interface MapLoaderOptions {
   /** Called when a map is first loaded so the loader can track it. */
   readonly onLoaded?: (systemCode: SystemCode, map: CompiledMap) => void
