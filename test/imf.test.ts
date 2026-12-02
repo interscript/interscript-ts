@@ -358,7 +358,7 @@ describe("registry", () => {
       await expect(
         resolve(
           "nope",
-          "https://github.com/interscript/interscript-models/releases/download/index-v18/models-index.yaml",
+          "https://github.com/interscript/interscript-models/releases/download/index-v19/models-index.yaml",
         ),
       ).rejects.toThrow(/unknown model id/)
     } finally {
