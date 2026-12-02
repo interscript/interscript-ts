@@ -1,0 +1,40 @@
+{
+  "name": "@interscript/engine-wasm",
+  "version": "0.4.2",
+  "description": "Interscript ISC map engine compiled to WebAssembly — the interscript-rs runtime, source-string API (no fs, no env, no paths)",
+  "license": "BSD-3-Clause",
+  "type": "module",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/interscript/interscript-rs",
+    "directory": "tools/wasm"
+  },
+  "homepage": "https://github.com/interscript/interscript-rs",
+  "bugs": "https://github.com/interscript/interscript-rs/issues",
+  "keywords": [
+    "interscript",
+    "transliteration",
+    "isc",
+    "wasm",
+    "webassembly",
+    "i18n",
+    "rust"
+  ],
+  "files": [
+    "engine.js",
+    "engine_bg.wasm",
+    "engine.d.ts",
+    "engine_bg.wasm.d.ts",
+    "README.md"
+  ],
+  "module": "engine.js",
+  "types": "engine.d.ts",
+  "exports": {
+    ".": {
+      "types": "./engine.d.ts",
+      "default": "./engine.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "sideEffects": []
+}
