@@ -1,0 +1,388 @@
+/**
+ * The wasm engine adapter — the `Engine` contract over
+ * `@interscript/engine-wasm` (interscript-ts#167).
+ *
+ * These specs need no sibling checkout: they run on the in-repo ISC
+ * fixtures and on inline map sources, through the public facade
+ * (`configure({ engine })`) and through engine instances directly. The
+ * corpus-scale host-vs-wasm parity lives in parity-*.test.ts.
+ */
+
+import { describe, it, expect, afterEach } from "vitest"
+import { join } from "path"
+import {
+  configure,
+  reset,
+  engine,
+  transliterate,
+  transliterateAsync,
+  loadMap,
+  loadMapAsync,
+  detect,
+  reverse,
+  wasmEngine,
+  WasmEngine,
+  isCompiledMap,
+  MapNotFoundError,
+  DependencyMissingError,
+  MapLogicError,
+  UnsupportedOperationError,
+} from "../../src/index.ts"
+import { iscBundledStrategy, iscStrategy } from "../../src/isc/loader.ts"
+import { IscLoadError } from "../../src/isc/types.ts"
+import { parseIsc } from "../../src/isc/parser.ts"
+import { HostEngine } from "../../src/engine/host.ts"
+import { bootWasmModuleSync } from "../../src/engine/module.ts"
+import { corpusSources, fixtureSources, outcome, type Sources } from "./helpers.ts"
+
+const WF1 = join(__dirname, "..", "fixtures", "wf1")
+const REVERSE = join(__dirname, "..", "fixtures", "reverse")
+const wf1 = fixtureSources(WF1)
+const rev = fixtureSources(REVERSE)
+const LANGS = "wf1-langs:rus-Cyrl:Latn:2026"
+const DEP = "wf1-dep:tha-Thai:Latn:2026"
+const LIB = "wf1-lib:tha-Thai:Latn:2026"
+
+afterEach(() => {
+  reset()
+})
+
+describe("engine selection", () => {
+  it("the default runtime is the host engine", () => {
+    reset()
+    expect(engine().kind).toBe("host")
+    configure({ strategies: [iscBundledStrategy(wf1)] })
+    expect(engine().kind).toBe("host")
+    expect(isCompiledMap(loadMap(LANGS))).toBe(true)
+  })
+
+  it("`engine: 'wasm'` runs the same strategies list on the wasm engine", () => {
+    configure({ strategies: [iscBundledStrategy(wf1)], engine: "wasm" })
+    expect(engine().kind).toBe("wasm")
+    expect(transliterate(LANGS, "қҫж")).toBe("ķşж")
+    expect(isCompiledMap(loadMap(LANGS))).toBe(false)
+    expect(detect("қҫж", "ķşж", { systems: [LANGS] })).toEqual([{ mapName: LANGS, distance: 0 }])
+  })
+
+  it("a configured wasmEngine() instance is the runtime's engine", () => {
+    const wasm = wasmEngine({ strategies: [iscBundledStrategy(wf1)] })
+    configure({ engine: wasm })
+    expect(engine()).toBe(wasm)
+    expect(transliterate(DEP, "ะทก")).toBe("othk")
+  })
+
+  it("`defaultStage` applies to the wasm engine like the host engine", () => {
+    const wasm = wasmEngine({ strategies: [iscBundledStrategy(wf1)] })
+    configure({ engine: wasm, defaultStage: "nope" })
+    expect(() => transliterate(LANGS, "қҫж")).toThrow(MapLogicError)
+  })
+})
+
+describe("wasm engine — loading", () => {
+  it("loads lazily: nothing is parsed until a map is addressed", () => {
+    const wasm = new WasmEngine({ strategies: [iscBundledStrategy(wf1)] })
+    expect(wasm.isBooted()).toBe(false)
+    expect(wasm.loadedMaps()).toEqual([])
+    wasm.loadMap(DEP)
+    expect(wasm.isBooted()).toBe(true)
+  })
+
+  it("walks the dependency closure: a dependent map brings its library", () => {
+    const wasm = new WasmEngine({ strategies: [iscBundledStrategy(wf1)] })
+    expect(wasm.loadedMaps()).toEqual([])
+    const info = wasm.loadMap(DEP)
+    expect(wasm.loadedMaps()).toEqual([DEP, LIB])
+    expect(info.systemCode).toBe(DEP)
+    expect(info.stages).toEqual(["main"])
+    // the engine reports import names (the `as lib` alias), not targets
+    expect(info.dependencies).toEqual(["lib"])
+    expect(info.tests).toBe(1)
+    expect(wasm.transliterate(DEP, "ะทก", "main")).toBe("othk")
+  })
+
+  it("reports the map descriptor (stages, rulesets, languages, tests)", async () => {
+    const wasm = new WasmEngine({ strategies: [iscBundledStrategy(wf1)] })
+    const langs = wasm.loadMap(LANGS)
+    expect(langs.stages).toEqual(["main"])
+    expect(langs.rulesets).toEqual([])
+    expect(langs.dependencies).toEqual([])
+    expect(langs.languages).toEqual(["kur", "chv"])
+    expect(langs.tests).toBe(1)
+    const same = await wasm.loadMapAsync("wf1-same:rus-Cyrl:Latn:2026")
+    expect(same.rulesets).toEqual(["base", "composite"])
+    expect(same.languages).toBeUndefined()
+  })
+
+  it("a missing map is MapNotFoundError on both engines", () => {
+    const host = new HostEngine([iscBundledStrategy(wf1)])
+    const wasm = new WasmEngine({ strategies: [iscBundledStrategy(wf1)] })
+    expect(outcome(() => host.loadMap("nope:xxx:Xxxx:1"))).toEqual({
+      ok: false,
+      error: "MapNotFoundError",
+    })
+    expect(outcome(() => wasm.loadMap("nope:xxx:Xxxx:1"))).toEqual({
+      ok: false,
+      error: "MapNotFoundError",
+    })
+    expect(() => wasm.loadMap("nope:xxx:Xxxx:1")).toThrow(MapNotFoundError)
+  })
+
+  it("a missing dependency is DependencyMissingError naming it on both engines", () => {
+    const withoutLib: Sources = { ...wf1 }
+    delete withoutLib[LIB]!
+    const host = new HostEngine([iscBundledStrategy(withoutLib)])
+    const wasm = new WasmEngine({ strategies: [iscBundledStrategy(withoutLib)] })
+    const h = outcome(() => host.transliterate(DEP, "ะทก", "main"))
+    const w = outcome(() => wasm.transliterate(DEP, "ะทก", "main"))
+    expect(h.ok).toBe(false)
+    expect(w).toEqual({ ok: false, error: "DependencyMissingError" })
+    expect(() => wasm.transliterate(DEP, "ะทก", "main")).toThrow(DependencyMissingError)
+    expect(() => wasm.loadMap(DEP)).toThrow(/wf1-lib:tha-Thai:Latn:2026/)
+  })
+
+  it("a map that does not build is IscLoadError carrying the engine's message", () => {
+    const broken: Sources = {
+      ...wf1,
+      ["rev:broken" as string]: 'system "rev:broken" {\nstage main { bogus }\n}',
+    }
+    const wasm = new WasmEngine({ strategies: [iscBundledStrategy(broken)] })
+    let caught: unknown
+    try {
+      wasm.loadMap("rev:broken")
+    } catch (e) {
+      caught = e
+    }
+    expect(caught).toBeInstanceOf(IscLoadError)
+    expect((caught as Error).message).toContain("parse failed")
+  })
+
+  it("ML funcall maps do not build in wasm (host parses them, runs them async)", () => {
+    const ml: Sources = {
+      ...wf1,
+      ["rev:ml" as string]: 'system "rev:ml" {\nstage main {\nrababa config: "200"\n}\n}',
+    }
+    const wasm = new WasmEngine({ strategies: [iscBundledStrategy(ml)] })
+    const w = outcome(() => wasm.transliterate("rev:ml", "محمد", "main"))
+    expect(w.ok).toBe(false)
+    expect(() => wasm.transliterate("rev:ml", "محمد", "main")).toThrow(IscLoadError)
+    // the host loads it and refuses on the sync path (use transliterateAsync)
+    const host = new HostEngine([iscBundledStrategy(ml)])
+    expect(host.loadMap("rev:ml").systemCode).toBe("rev:ml")
+    expect(outcome(() => host.transliterate("rev:ml", "محمد", "main")).ok).toBe(false)
+  })
+
+  it("pre-packed bundles load at boot, before any strategy is consulted", () => {
+    const bundle = JSON.stringify({
+      format: "interscript-isc-bundle",
+      version: 1,
+      maps: { [LANGS]: wf1[LANGS]!, [DEP]: wf1[DEP]!, [LIB]: wf1[LIB]! },
+    })
+    const wasm = new WasmEngine({ bundles: [bundle] })
+    expect(wasm.loadedMaps()).toEqual([])
+    expect(wasm.transliterate(DEP, "ะทก", "main")).toBe("othk")
+    expect(wasm.loadedMaps()).toEqual([DEP, LANGS, LIB])
+    // no strategies: anything outside the bundle is a miss
+    expect(() => wasm.transliterate("wf1-same:rus-Cyrl:Latn:2026", "абвгде", "main")).toThrow(
+      MapNotFoundError,
+    )
+  })
+
+  it("a bundle map that fails to build surfaces as a typed error at boot", () => {
+    const bundle = JSON.stringify({
+      format: "interscript-isc-bundle",
+      version: 1,
+      maps: { ["rev:broken" as string]: "system x {" },
+    })
+    const wasm = new WasmEngine({ bundles: [bundle] })
+    expect(() => wasm.transliterate("rev:broken", "x", "main")).toThrow(IscLoadError)
+  })
+})
+
+describe("wasm engine — execution parity with the host engine", () => {
+  const host = new HostEngine([iscBundledStrategy({ ...wf1, ...rev })])
+  const wasm = new WasmEngine({ strategies: [iscBundledStrategy({ ...wf1, ...rev })] })
+
+  it("every fixture's embedded tests run byte-identically on both engines", () => {
+    const sources: Sources = { ...wf1, ...rev }
+    let checked = 0
+    for (const src of new Set(Object.values(sources))) {
+      const code = parseIsc(src, "fixture.isc").systemCode
+      for (const t of parseIsc(src, code).tests) {
+        const h = host.transliterate(code, t.input, "main")
+        const w = wasm.transliterate(code, t.input, "main")
+        expect(w, `${code}: ${t.input}`).toBe(h)
+        expect(h, `${code}: ${t.input}`).toBe(t.expected)
+        checked++
+      }
+    }
+    expect(checked).toBeGreaterThan(0)
+    // direct expectations (from test/isc/wf1-e2e.test.ts), both engines
+    for (const [code, input, expected] of [
+      [DEP, "ะทก", "othk"],
+      [DEP, "ะ", "o"],
+      ["wf1-same:rus-Cyrl:Latn:2026", "абвгде", "abvgde"],
+      [LANGS, "қҫж", "ķşж"],
+      ["rev:dep-main", "men", host.transliterate("rev:dep-main", "men", "main")],
+      ["rev:capture", "abcd", "Xbc"],
+      ["rev:capture", "Xbc", "Xbc"],
+    ] as const) {
+      expect(wasm.transliterate(code, input, "main")).toBe(expected)
+      expect(host.transliterate(code, input, "main")).toBe(expected)
+    }
+  })
+
+  it("language selection (ISC-WF-1 W3) matches on every branch", () => {
+    for (const language of [undefined, "kur", "chv", "xyz"]) {
+      expect(wasm.transliterate(LANGS, "қҫж", "main", language)).toBe(
+        host.transliterate(LANGS, "қҫж", "main", language),
+      )
+    }
+    expect(wasm.transliterate(LANGS, "қҫж", "main", "kur")).toBe("k̦şž")
+    expect(wasm.transliterate(LANGS, "қҫж", "main", "chv")).toBe("ķșж")
+  })
+
+  it("a missing stage raises the same MapLogicError message", () => {
+    const h = outcome(() => host.transliterate(LANGS, "қ", "nope"))
+    const w = outcome(() => wasm.transliterate(LANGS, "қ", "nope"))
+    expect(h.ok).toBe(false)
+    expect(w.ok).toBe(false)
+    expect(() => wasm.transliterate(LANGS, "қ", "nope")).toThrow(MapLogicError)
+    expect(() => wasm.transliterate(LANGS, "қ", "nope")).toThrow(
+      'stage "nope" not found in wf1-langs:rus-Cyrl:Latn:2026',
+    )
+  })
+
+  it("runs across a dependency (run map.base.stage.main) like the host", () => {
+    const h = host.transliterate("rev:dep-main", "men", "main")
+    expect(wasm.transliterate("rev:dep-main", "men", "main")).toBe(h)
+  })
+
+  it("async API matches the sync result", async () => {
+    expect(await wasm.transliterateAsync(DEP, "ะทก", "main")).toBe("othk")
+    configure({ engine: wasm })
+    expect(await transliterateAsync(LANGS, "қҫж")).toBe("ķşж")
+    expect((await loadMapAsync(LANGS)).systemCode).toBe(LANGS)
+  })
+
+  it("detect ranks identically to the host engine", async () => {
+    const systems = [LANGS, DEP, "wf1-same:rus-Cyrl:Latn:2026", "rev:dep-main", "nope:xxx:Xxxx:1"]
+    const h = host.detect("қҫж", "k̦şž", { systems })
+    const w = wasm.detect("қҫж", "k̦şž", { systems })
+    expect(w.map((r) => r.mapName)).toEqual(h.map((r) => r.mapName))
+    expect(w.map((r) => r.distance)).toEqual(h.map((r) => r.distance))
+    // the missing candidate is skipped by both, exactly as the host detector does
+    expect(w.map((r) => r.mapName)).not.toContain("nope:xxx:Xxxx:1")
+    const wa = await wasm.detectAsync("қҫж", "k̦şž", { systems })
+    expect(wa.map((r) => r.mapName)).toEqual(w.map((r) => r.mapName))
+  })
+})
+
+describe("wasm engine — async source strategies", () => {
+  it("sync calls miss with the async hint; async calls resolve", async () => {
+    const strategy = iscStrategy({ baseUrl: "/maps", bundled: wf1 })
+    const wasm = new WasmEngine({ strategies: [strategy] })
+    let caught: unknown
+    try {
+      wasm.transliterate(LANGS, "қҫж", "main")
+    } catch (e) {
+      caught = e
+    }
+    expect(caught).toBeInstanceOf(MapNotFoundError)
+    expect((caught as Error).message).toContain("async loaders configured")
+    // the host engine behaves the same way on its sync path
+    const host = new HostEngine([strategy])
+    expect(outcome(() => host.transliterate(LANGS, "қҫж", "main")).error).toBe("MapNotFoundError")
+    configure({ strategies: [strategy], engine: "wasm" })
+    expect(await transliterateAsync(LANGS, "қҫж")).toBe("ķşж")
+    expect(engine().kind).toBe("wasm")
+  })
+})
+
+describe("wasm engine — gaps by construction", () => {
+  it("reverse mode is host-only", () => {
+    const sources: Sources = { ...wf1, ...rev }
+    const host = new HostEngine([iscBundledStrategy(sources)])
+    const wasm = new WasmEngine({ strategies: [iscBundledStrategy(sources)] })
+    expect(host.reverse("rev:dep-main", "pem", "main")).toBe("mem")
+    expect(() => wasm.reverse("rev:dep-main", "pem", "main")).toThrow(UnsupportedOperationError)
+    configure({ strategies: [iscBundledStrategy(sources)] })
+    expect(reverse("rev:dep-main", "pem")).toBe("mem")
+    configure({ strategies: [iscBundledStrategy(sources)], engine: wasm })
+    expect(() => reverse("rev:dep-main", "pem")).toThrow(UnsupportedOperationError)
+    // the forward direction is unaffected
+    expect(transliterate("rev:dep-main", "pem")).toBe(
+      host.transliterate("rev:dep-main", "pem", "main"),
+    )
+  })
+
+  it("the reverse-name load fallback is host-only", () => {
+    // ruby DSL.parse: x-Latn-Cyrl-y resolves to the reverse of x-Cyrl-Latn-y
+    const sources: Sources = {
+      "rev-x-Cyrl-Latn-1": 'system "rev-x-Cyrl-Latn-1" {\nstage main { sub "а" "a" }\n}\n',
+    }
+    const host = new HostEngine([iscBundledStrategy(sources)])
+    const wasm = new WasmEngine({ strategies: [iscBundledStrategy(sources)] })
+    expect(host.loadMap("rev-x-Latn-Cyrl-1").systemCode).toBe("rev-x-Latn-Cyrl-1")
+    expect(() => wasm.loadMap("rev-x-Latn-Cyrl-1")).toThrow(MapNotFoundError)
+    expect(wasm.transliterate("rev-x-Cyrl-Latn-1", "а", "main")).toBe("a")
+  })
+})
+
+describe("wasm engine — lifecycle", () => {
+  it("engines are isolated: each holds its own map set over the one module", () => {
+    const a = new WasmEngine({ strategies: [iscBundledStrategy(wf1)] })
+    const b = new WasmEngine({ strategies: [iscBundledStrategy(wf1)] })
+    a.loadMap(LANGS)
+    expect(a.loadedMaps()).toEqual([LANGS])
+    expect(b.loadedMaps()).toEqual([])
+    expect(b.transliterate(DEP, "ะทก", "main")).toBe("othk")
+    expect(a.loadedMaps()).toEqual([LANGS])
+    expect(b.loadedMaps()).toEqual([DEP, LIB])
+    // one wasm instance per process: both report the same arena
+    expect(a.memoryBytes()).toBe(b.memoryBytes())
+  })
+
+  it("dispose releases the engine; a disposed engine refuses further use", () => {
+    const wasm = new WasmEngine({ strategies: [iscBundledStrategy(wf1)] })
+    wasm.loadMap(LANGS)
+    expect(wasm.loadedMaps()).toEqual([LANGS])
+    wasm.dispose()
+    expect(wasm.loadedMaps()).toEqual([])
+    expect(() => wasm.transliterate(LANGS, "қ", "main")).toThrow(/disposed/)
+    // idempotent
+    wasm.dispose()
+  })
+
+  it("linear memory never shrinks across loads", () => {
+    const wasm = new WasmEngine({ strategies: [iscBundledStrategy({ ...wf1, ...rev })] })
+    wasm.loadMap(LANGS)
+    const afterFirst = wasm.memoryBytes()!
+    expect(afterFirst).toBeGreaterThan(0)
+    for (const code of Object.keys(rev)) wasm.loadMap(code)
+    expect(wasm.memoryBytes()!).toBeGreaterThanOrEqual(afterFirst)
+    wasm.dispose()
+    // the arena belongs to the module, not the engine — still reserved
+    expect(wasm.memoryBytes()!).toBeGreaterThanOrEqual(afterFirst)
+  })
+
+  it("a consumer-initialised module can be handed in", () => {
+    const mod = bootWasmModuleSync()
+    const wasm = new WasmEngine({ module: mod, strategies: [iscBundledStrategy(wf1)] })
+    expect(wasm.version()).toBe(mod.version())
+    expect(wasm.version()).toMatch(/^\d+\.\d+\.\d+/)
+    expect(wasm.transliterate(DEP, "ะทก", "main")).toBe("othk")
+  })
+
+  it("the corpus ML map is the one map that cannot build (skipped without the sibling)", () => {
+    const corpus = corpusSources()
+    if (!corpus) return
+    const wasm = new WasmEngine({ strategies: [iscBundledStrategy(corpus)] })
+    expect(() => wasm.loadMap("var-ara-Arab-Arab-rababa")).toThrow(IscLoadError)
+    expect(wasm.loadedMaps()).toEqual([])
+    // a known-good map from the corpus still loads after the failure
+    expect(wasm.transliterate("iso-rus-Cyrl-Latn-9-2026", "Кириллица", "main")).toBe("Kirillica")
+    expect(
+      wasm.detect("Кириллица", "Kirillica", { systems: ["iso-rus-Cyrl-Latn-9-2026"] })[0]?.distance,
+    ).toBe(0)
+  })
+})

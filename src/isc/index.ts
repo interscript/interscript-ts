@@ -12,7 +12,12 @@
 export { parseIsc } from "./parser.js"
 export { iscToCompiledMap, type IscToCompiledMapOptions } from "./converter.js"
 export { expandDocument, requiredDependencyDocs, type DependencyDocResolver } from "./expand.js"
-export { iscStrategy, iscBundledStrategy } from "./loader.js"
+export {
+  iscStrategy,
+  iscBundledStrategy,
+  iscSourceLoader,
+  type IscStrategyOptions,
+} from "./loader.js"
 export type {
   IscDocument,
   IscItem,
