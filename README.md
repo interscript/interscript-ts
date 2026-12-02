@@ -83,6 +83,38 @@ configure({ strategies: [filesystemStrategy("./maps")] })
 // reads `./maps/<systemCode>.json` on demand, caches
 ```
 
+## Engines: host (default) and wasm
+
+Two engines implement one contract (`Engine`, `src/engine/types.ts`).
+The **host** engine — the TypeScript ISC parser + RegExp executor — is the
+default and stays the default. The **wasm** engine is the
+[interscript-rs](https://github.com/interscript/interscript-rs) core
+compiled to WebAssembly (`@interscript/engine-wasm`), fed ISC *source*
+through the same strategies list:
+
+```typescript
+import { configure, transliterate, wasmEngine } from "interscript"
+import { iscStrategy } from "interscript"
+
+// same strategies as the host engine; the ISC strategies carry a raw
+// source channel the wasm engine reads
+configure({ strategies: [iscStrategy({ baseUrl: "/maps" })], engine: "wasm" })
+
+// or a configured instance: a pre-packed closure (iscrs bundle), a
+// platform-initialised module for browser / workerd, ...
+const engine = wasmEngine({ bundles: [closureJson] })
+configure({ engine })
+```
+
+Parity is CI-enforced: host === wasm === the rs golden capture, byte for
+byte, on the recorded subset on every pull request and on the whole
+corpus (16k golden rows + 19k embedded-test rows, 461 maps) nightly.
+Cold-start, memory and throughput numbers, the vendoring of the not-yet-
+published package, and the worker memory budget (~150–250 B of wasm
+linear memory per byte of the largest map source; never load the whole
+corpus into one instance in a 128 MB isolate) are in
+[docs/WASM-ENGINE.md](docs/WASM-ENGINE.md).
+
 ## CLI
 
 ```bash
@@ -96,7 +128,7 @@ Reads stdin if `-i` is omitted; writes stdout if `-o` is omitted.
 | Principle | Implementation |
 |-----------|----------------|
 | **OCP** | Discriminated unions for AST; new node kinds add via variants + executor registry entries |
-| **MECE** | One responsibility per module: `errors`, `types`, `stdlib`, `loader`, `loaders`, `detector`, `runtime/{context,compile-item,executor,interpreter}` |
+| **MECE** | One responsibility per module: `errors`, `types`, `stdlib`, `loader`, `loaders`, `detector`, `runtime/{context,compile-item,executor,interpreter}`, `engine/{types,host,wasm,module}` (the engine contract, the host engine over the runtime, the wasm adapter, the one wasm import site) |
 | **DRY** | `compileItem` shared by all executors; `ExecutionContext` shared state |
 | **Model-driven** | `types.ts` defines domain (Stage, Rule, Item); everything else references it |
 | **Performance** | Trie-based parallel replace (O(n) single pass), cached maps, lazy alias resolution |
@@ -133,6 +165,7 @@ npm test              # 118 unit + property + edge tests
 npm run test:coverage # 80% thresholds enforced
 npm run test:bench    # benchmark suite (regression detection)
 npm run test:parity   # Ruby parity tests (requires fixtures)
+npm run test:engine   # engine adapter specs + host/wasm parity (golden subset with the sibling checkouts)
 npm run lint
 npm run build
 ```
