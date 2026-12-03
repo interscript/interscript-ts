@@ -89,8 +89,10 @@ Two engines implement one contract (`Engine`, `src/engine/types.ts`).
 The **host** engine — the TypeScript ISC parser + RegExp executor — is the
 default and stays the default. The **wasm** engine is the
 [interscript-rs](https://github.com/interscript/interscript-rs) core
-compiled to WebAssembly (`@interscript/engine-wasm`), fed ISC *source*
-through the same strategies list:
+compiled to WebAssembly, fed ISC *source* through the same strategies
+list. It ships **inside this package** — the payload is vendored at
+`packages/engine-wasm/` and exposed as the `interscript/engine-wasm`
+subpath; there is no separate npm package and no second version line:
 
 ```typescript
 import { configure, transliterate, wasmEngine } from "interscript"
@@ -109,8 +111,10 @@ configure({ engine })
 Parity is CI-enforced: host === wasm === the rs golden capture, byte for
 byte, on the recorded subset on every pull request and on the whole
 corpus (16k golden rows + 19k embedded-test rows, 461 maps) nightly.
-Cold-start, memory and throughput numbers, the vendoring of the not-yet-
-published package, and the worker memory budget (~150–250 B of wasm
+Cold-start, memory and throughput numbers, the packaging (the engine
+travels in the tarball — 1.17 MB packed, 1.12 MiB — and is only instantiated
+when `engine: "wasm"` is selected; the default host engine never loads
+it), and the worker memory budget (~150–250 B of wasm
 linear memory per byte of the largest map source; never load the whole
 corpus into one instance in a 128 MB isolate) are in
 [docs/WASM-ENGINE.md](docs/WASM-ENGINE.md).
