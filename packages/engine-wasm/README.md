@@ -1,4 +1,4 @@
-# @interscript/engine-wasm
+# The wasm engine (`interscript/engine-wasm`)
 
 The [interscript-rs](https://github.com/interscript/interscript-rs) map
 engine compiled to WebAssembly: the same parse → build → execute pipeline
@@ -6,8 +6,17 @@ the `iscrs` CLI runs, behind a source-string API with **no filesystem, no
 environment, no paths, no clocks**. One binary runs unchanged in a browser,
 a worker isolate, workerd and Node.
 
+It ships **inside the `interscript` npm package**: this directory is the
+vendored build output, exposed as the package's own subpath
+`interscript/engine-wasm` (the glue) and
+`interscript/engine-wasm/engine_bg.wasm` (the binary). There is no
+separate `@interscript/engine-wasm` package to install, no second version
+line, and deliberately no `package.json` here — a nested manifest would
+shadow the subpath. The build record (source commit, toolchain, sha256 per
+file, the manifest fields the rs build writes) is `PROVENANCE.md`.
+
 ```js
-import { initSync, Engine } from "@interscript/engine-wasm";
+import { initSync, Engine } from "interscript/engine-wasm";
 
 initSync({ module: wasmBytes });            // see "Booting" below
 const engine = new Engine();
@@ -17,6 +26,12 @@ if (!report.ok) console.warn(report.failures);
 engine.transliterate("iso-rus-Cyrl-Latn-9-2026", "Кириллица");
 // => "Kirilliça"  (byte-identical to `iscrs transliterate` — see Parity)
 ```
+
+Through the runtime you never boot it yourself: `configure({ engine:
+"wasm" })` boots the Node path, `wasmEngine({ module })` takes a
+platform-initialised namespace (`docs/WASM-ENGINE.md` in the package
+repository). The binary is only instantiated when the wasm engine is
+selected; the default host engine never loads it.
 
 ## API
 
@@ -58,17 +73,25 @@ export. Use the **named** `initSync` — the default export is the async
 bootstrap, which takes `{module_or_path}` and fetches on its own.
 
 ```js
-// Node — no fetch for package paths: pre-read the bytes.
+// Node — no fetch for package paths: resolve the glue from inside the
+// package and read the bytes next to it (the runtime's own loader
+// resolves the binary the same way — by subpath, never by a node_modules
+// path).
 import { readFileSync } from "node:fs";
-import { initSync } from "@interscript/engine-wasm";
-initSync({ module: readFileSync("node_modules/@interscript/engine-wasm/engine_bg.wasm") });
+import { createRequire } from "node:module";
+import { dirname, join } from "node:path";
+import { initSync } from "interscript/engine-wasm";
+const glue = createRequire(import.meta.url).resolve("interscript/engine-wasm");
+initSync({ module: readFileSync(join(dirname(glue), "engine_bg.wasm")) });
+// the binary is exported in its own right:
+//   createRequire(import.meta.url).resolve("interscript/engine-wasm/engine_bg.wasm")
 
 // Browser / worker — same file, same bytes.
-const { initSync } = await import("@interscript/engine-wasm");
+const { initSync } = await import("interscript/engine-wasm");
 initSync({ module: await (await fetch(new URL("./engine_bg.wasm", import.meta.url))).arrayBuffer() });
 
 // workerd — the wasm is a CompiledWasm module, not an asset:
-import wasm from "@interscript/engine-wasm/engine_bg.wasm";
+import wasm from "interscript/engine-wasm/engine_bg.wasm";
 initSync({ module: wasm });
 ```
 
@@ -151,7 +174,7 @@ same-session ratios; re-measure with `tools/wasm-parity/coldstart.mjs`.
 | --- | ---: | ---: |
 | `engine_bg.wasm` | 2 532 541 B (2.42 MiB) | 933 668 B |
 | `engine.js` (glue) | 31 197 B | 5 816 B |
-| npm tarball (7 files) | 2.6 MB unpacked | 964.6 kB packed |
+| payload as shipped (7 files, `packages/engine-wasm/` inside the `interscript` tarball) | 2.6 MB unpacked | the `interscript` tarball grows from 201 kB to 1.17 MB packed (`npm pack --dry-run`, npm 11.9.0) |
 | bundle: 10-map closure | 574 985 B | 102 061 B |
 | bundle: whole corpus (465 maps) | 12 598 759 B | 2 384 466 B |
 
@@ -219,17 +242,24 @@ tools/wasm/build.sh                      # → ./wasm
 node tools/wasm-parity/parity.mjs all    # needs a sibling maps checkout
 ```
 
-## Building and publishing
+## Building and shipping
 
 `tools/wasm/build.sh` is the one build path — CI and a local run produce the
-same tarball. wasm-pack needs a cdylib, so the script adds `crate-type` for
-the duration of the build and reverts it on exit: the crate stays rlib-only
-in the tree because the native release builds are static binaries and
-because a host build should link exactly what it linked before.
+same payload. wasm-pack needs a cdylib, so the script adds `crate-type` for
+the duration of the build and reverts it on exit: the crate stays
+rlib-only in the tree because the native release builds are static
+binaries and because a host build should link exactly what it linked
+before.
 
-`.github/workflows/wasm-publish.yml` publishes by **npm trusted publishing
-(OIDC)** on a manual dispatch — no token, and the version comes from the
-crate (or the dispatch input). Publishing is the owner's call; the workflow
-is wired, not scheduled.
+The payload is **not published as its own npm package**. interscript-ts
+vendors the build output into `packages/engine-wasm/` and ships it inside
+the `interscript` tarball under the `interscript/engine-wasm` subpath —
+one package, one version line (the crate version that built the binary
+is recorded in `PROVENANCE.md` and reported by `version()`). To refresh
+it: rebuild in the rs repo, copy `engine.js`, `engine_bg.wasm`,
+`engine.d.ts`, `engine_bg.wasm.d.ts` and `LICENSE` over (never the
+`package.json` the build writes), re-record the sha256 table in
+`PROVENANCE.md`, and run the host-vs-wasm parity suite against the new
+binary, recording its `version()` + sha next to the run.
 
 License: BSD-3-Clause (the crate's).

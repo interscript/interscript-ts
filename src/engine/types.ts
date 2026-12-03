@@ -8,8 +8,8 @@
  *     executor over `LoadStrategy`s. The default; the host engine path
  *     is unchanged by the introduction of this seam.
  *   - `WasmEngine` (`./wasm.ts`) — the interscript-rs core compiled to
- *     WebAssembly (`@interscript/engine-wasm`), fed ISC SOURCE through
- *     the same strategy contract.
+ *     WebAssembly (`interscript/engine-wasm`, shipped inside this
+ *     package), fed ISC SOURCE through the same strategy contract.
  *
  * `configure({ engine })` selects one for the default runtime. The
  * runtime (`index.ts`) holds no engine-specific logic: adding an engine
@@ -36,7 +36,7 @@ export { sourceOf } from "../loader.js"
 
 /**
  * What a loaded map looks like from an engine that has no `CompiledMap`.
- * Mirrors `MapInfo` of `@interscript/engine-wasm`.
+ * Mirrors `MapInfo` of `interscript/engine-wasm`.
  */
 export interface EngineMapInfo {
   readonly systemCode: SystemCode

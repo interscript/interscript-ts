@@ -1,5 +1,6 @@
 /**
- * The wasm engine — `Engine` over `@interscript/engine-wasm`.
+ * The wasm engine — `Engine` over `interscript/engine-wasm` (the
+ * interscript-rs core shipped inside this package).
  *
  * The interscript-rs core (parse → build → the compiled-rule VM) compiled
  * to WebAssembly, behind the runtime's engine contract. Maps arrive as
@@ -201,7 +202,7 @@ export class WasmEngine implements Engine {
 
   reverse(): never {
     throw new UnsupportedOperationError(
-      "reverse mode is not available on the wasm engine (the @interscript/engine-wasm " +
+      "reverse mode is not available on the wasm engine (the interscript/engine-wasm " +
         "facade has no reverse); use the host engine",
     )
   }
