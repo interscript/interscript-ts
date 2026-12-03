@@ -9,8 +9,9 @@ the companion issue for the worker). interscript-ts#167.
 
 [interscript-rs](https://github.com/interscript/interscript-rs) — the
 Rust runtime for ISC maps (parsanol grammar → compiled-rule VM) — compiled
-to `wasm32-unknown-unknown` behind the source-string facade
-`@interscript/engine-wasm` (that repo's `src/wasm.rs`, feature `wasm`):
+to `wasm32-unknown-unknown` behind the source-string facade this package
+ships as its `interscript/engine-wasm` subpath (that repo's `src/wasm.rs`,
+feature `wasm`, built by its `tools/wasm/build.sh`):
 `new Engine()`, `loadMap(name, source)`, `loadBundle(json)`,
 `transliterate / transliterateLang / transliterateStage`, `runMapTests`,
 `mapDependencies(source)`, `version()`. No fs, no env, no paths: one binary
@@ -20,7 +21,7 @@ runs unchanged in Node, a browser, a worker isolate and workerd.
 runtime's `Engine` contract (`src/engine/types.ts`), next to the host
 engine (`src/engine/host.ts`, the historical runtime, moved behind the same
 contract unchanged). `src/engine/module.ts` is the ONE import site of the
-package.
+subpath.
 
 ## Using it
 
@@ -73,8 +74,8 @@ process and every `WasmEngine` owns its own `Engine` over it.
 
 | platform | how the bytes arrive |
 | --- | --- |
-| Node (default) | the adapter reads `engine_bg.wasm` next to the installed package and `initSync`s it — synchronous first use. Needs Node ≥ 20.19 (`require(esm)` + `process.getBuiltinModule`; no `node:` import specifier is used, so the browser bundle stays clean). |
-| browser / workerd | you run the platform init and hand the namespace over: `import * as engineWasm from "@interscript/engine-wasm"; initSync({ module: await (await fetch(new URL("./engine_bg.wasm", import.meta.url))).arrayBuffer() }); wasmEngine({ module: engineWasm })` — or in workerd, `import wasm from "@interscript/engine-wasm/engine_bg.wasm"` under a `CompiledWasm` rule and `initSync({ module: wasm })`. Or give `loadModule: async () => engineWasm` for an async bootstrap (`transliterateAsync` / `loadMapAsync`). |
+| Node (default) | the adapter resolves `interscript/engine-wasm` from inside the installed package (the package's own `exports` subpath — no `node_modules` path), reads `engine_bg.wasm` next to the glue and `initSync`s it — synchronous first use. Needs Node ≥ 20.19 (`require(esm)` + `process.getBuiltinModule`; no `node:` import specifier is used, so the browser bundle stays clean). |
+| browser / workerd | you run the platform init and hand the namespace over: `import * as engineWasm from "interscript/engine-wasm"; initSync({ module: await (await fetch(new URL("./engine_bg.wasm", import.meta.url))).arrayBuffer() }); wasmEngine({ module: engineWasm })` — or in workerd, `import wasm from "interscript/engine-wasm/engine_bg.wasm"` (the binary is an exported subpath) under a `CompiledWasm` rule and `initSync({ module: wasm })`. Or give `loadModule: async () => engineWasm` for an async bootstrap (`transliterateAsync` / `loadMapAsync`). |
 
 `WasmEngine.memoryBytes()` is the wasm linear memory currently reserved;
 `dispose()` frees the `Engine` (the arena goes with the instance that
@@ -182,25 +183,51 @@ Both engines over the SAME corpus sources, byte for byte
 
 CI shape (`.github/workflows/ci.yml`, `wasm-parity` job): on every pull
 request — the adapter specs, the fixture parity, the recorded subset, and
-`scripts/verify-engine-wasm.mjs` (the vendored payload against its
-provenance record). The FULL suite runs nightly and on dispatch
-(`.github/workflows/wasm-parity-full.yml`, also recording the cold-start
-numbers in the job log). `npm test` runs the adapter specs and the subset
-whenever the sibling checkouts exist (`GOLDEN_ROOT` overrides their root).
+`scripts/verify-engine-wasm.mjs` (the shipped payload against its
+provenance record, and no nested `package.json`). The FULL suite runs
+nightly and on dispatch (`.github/workflows/wasm-parity-full.yml`, also
+recording the cold-start numbers in the job log). `npm test` runs the
+adapter specs and the subset whenever the sibling checkouts exist
+(`GOLDEN_ROOT` overrides their root), plus the package-layout spec
+(`test/engine/package-layout.test.ts`: pack → install into a throwaway
+consumer → resolve `interscript/engine-wasm` from there, as shipped).
 
-## Vendoring and the swap path
+## Packaging: one package, one version line
 
-`@interscript/engine-wasm` is **not published** (owner-gated). The exact
-npm package layout that interscript-rs's `tools/wasm/build.sh` produces is
-vendored at `packages/engine-wasm/` and depended on as
-`file:packages/engine-wasm`; `npm ci` restores the link from the lockfile.
-`packages/engine-wasm/PROVENANCE.md` is the build record (source commit,
-toolchain, sha256 per file).
+The wasm engine is **not a separate npm package** and there is no swap
+path. The exact payload that interscript-rs's `tools/wasm/build.sh`
+produces is vendored at `packages/engine-wasm/` (glue `engine.js`,
+`engine_bg.wasm`, the two `.d.ts` files, `LICENSE`, `README.md`,
+`PROVENANCE.md`) and **ships inside the `interscript` tarball**: the root
+`files` allowlist carries `packages/engine-wasm`, and the root `exports`
+map exposes it as the subpath `interscript/engine-wasm` (the glue;
+`types` → `engine.d.ts`) and `interscript/engine-wasm/engine_bg.wasm`
+(the binary — the workerd `CompiledWasm` import). The directory has no
+`package.json` of its own (a nested manifest would shadow the subpath);
+the manifest the rs build writes is recorded in
+`packages/engine-wasm/PROVENANCE.md` next to the build record (source
+commit, toolchain, sha256 per file).
 
-Swapping in the published package: delete `packages/engine-wasm`, replace
-the `file:` spec with the published range, `npm install`, run the parity
-suite against the published binary. No source change — `src/engine/module.ts`
-imports the bare specifier. **Before the next `interscript` publish the
-`file:` spec must have been swapped**: a `file:` dependency is published
-verbatim and cannot be installed by consumers. The vendored directory never
-ships (the root `files` allowlist is `dist`, `README.md`, `LICENSE`).
+`src/engine/module.ts` imports the subpath by the package's own name —
+Node's self-reference (a package with `exports` and `name` can import its
+own subpaths; TypeScript resolves it the same way) — so the ONE import
+site works identically in-repo and from inside a consumer's
+`node_modules`, with no dependency on the install layout. The Node loader
+boots the glue with `require(esm)` through a `createRequire` anchored at
+the module's own URL and reads the binary by its exported subpath;
+nothing addresses `node_modules` by path.
+
+`packages/engine-wasm/PROVENANCE.md` is the review object:
+`scripts/verify-engine-wasm.mjs` checks every shipped file's sha256
+against it in CI (`wasm-parity` job) and refuses a nested
+`package.json`. Refreshing the payload: rebuild in the rs repo, copy the
+output over (never its `package.json`), re-record the table, rerun the
+parity suite. No publish, no swap, no second version line — the crate
+version that built the binary (`version()`) is recorded in PROVENANCE.md
+and travels with the `interscript` version.
+
+Footprint: the tarball grows from 201 kB to 1.17 MB packed (780 kB →
+3.4 MB unpacked; `npm pack --dry-run`, npm 11.9.0). The binary is only
+instantiated when `engine: "wasm"` is selected (or a `wasmEngine(...)`
+instance is configured): the default host engine never imports the glue,
+so a host-only consumer pays disk, not memory.
