@@ -1,7 +1,10 @@
-// Verify the vendored @interscript/engine-wasm payload against the build
-// record in packages/engine-wasm/PROVENANCE.md — every file's sha256 must
-// match the recorded row, so a refreshed or tampered binary cannot pass as
-// the recorded build without the record being updated with it.
+// Verify the wasm engine payload shipped inside this package
+// (packages/engine-wasm, the `interscript/engine-wasm` subpath) against
+// the build record in packages/engine-wasm/PROVENANCE.md — every file's
+// sha256 must match the recorded row, so a refreshed or tampered binary
+// cannot pass as the recorded build without the record being updated
+// with it. The directory must also stay manifest-free: a nested
+// package.json would be a package of its own and shadow the subpath.
 //
 //   node scripts/verify-engine-wasm.mjs
 //
@@ -16,6 +19,7 @@ import { fileURLToPath } from "node:url"
 const here = dirname(fileURLToPath(import.meta.url))
 const dir = resolve(here, "../packages/engine-wasm")
 const record = readFileSync(join(dir, "PROVENANCE.md"), "utf8")
+const present = readdirSync(dir)
 
 // Rows look like `  2532541  7e776b…  engine_bg.wasm` inside a fenced block.
 const expected = new Map()
@@ -40,22 +44,28 @@ for (const [name, sha] of expected) {
   )
 }
 
-// The payload files the adapter needs must all be recorded.
-const payload = [
-  "engine.js",
-  "engine_bg.wasm",
-  "engine.d.ts",
-  "engine_bg.wasm.d.ts",
-  "package.json",
-]
-const unrecorded = payload.filter((f) => readdirSync(dir).includes(f) && !expected.has(f))
+// The payload files the adapter needs must all be present and recorded.
+const payload = ["engine.js", "engine_bg.wasm", "engine.d.ts", "engine_bg.wasm.d.ts"]
+const unrecorded = payload.filter((f) => present.includes(f) && !expected.has(f))
+const missing = payload.filter((f) => !present.includes(f))
 if (unrecorded.length) {
   console.error(
     `verify-engine-wasm: payload files without a recorded sha256: ${unrecorded.join(", ")}`,
   )
+}
+if (missing.length) {
+  console.error(`verify-engine-wasm: payload files missing: ${missing.join(", ")}`)
+}
+// The engine ships as this package's `./engine-wasm` subpath (root
+// package.json `exports`); a manifest here would shadow it. The manifest
+// the rs build writes is recorded in PROVENANCE.md instead.
+if (present.includes("package.json")) {
+  console.error(
+    "verify-engine-wasm: packages/engine-wasm/package.json must not exist (it would shadow the ./engine-wasm subpath; record the manifest fields in PROVENANCE.md)",
+  )
   process.exit(1)
 }
-if (bad) {
+if (bad || unrecorded.length || missing.length) {
   console.error(`verify-engine-wasm: ${bad} file(s) differ from the provenance record`)
   process.exit(1)
 }
