@@ -1,6 +1,6 @@
 /**
  * The wasm engine adapter — the `Engine` contract over
- * `@interscript/engine-wasm` (interscript-ts#167).
+ * `interscript/engine-wasm` (interscript-ts#167).
  *
  * These specs need no sibling checkout: they run on the in-repo ISC
  * fixtures and on inline map sources, through the public facade
