@@ -36,7 +36,7 @@ jobs:
       - run: npm run format:check
 
   # interscript-ts#167 — the dual-engine gate. The wasm engine adapter
-  # (src/engine/wasm.ts, the vendored @interscript/engine-wasm in
+  # (src/engine/wasm.ts, over the engine shipped inside this package at
   # packages/engine-wasm) against the host engine, on every pull request:
   # the adapter specs, the in-repo fixture parity, and the recorded golden
   # SUBSET (first 20 rows of each of the 10 parity maps) — host === wasm
@@ -67,8 +67,8 @@ jobs:
         with:
           node-version: "22"
           cache: npm
-      # The wasm engine is vendored as a file: dependency; npm ci restores
-      # the link from the lockfile — no published package involved.
+      # The wasm engine ships inside this package (packages/engine-wasm, the
+      # ./engine-wasm subpath); npm ci installs the dev toolchain only.
       - run: npm ci
       - name: Engine adapter + parity specs
         run: npx vitest run test/engine --reporter=verbose

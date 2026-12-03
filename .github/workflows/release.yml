@@ -40,16 +40,16 @@ jobs:
           if [ "$current" != "${{ inputs.version }}" ]; then
             npm version ${{ inputs.version }} --no-git-tag-version
           fi
-      # a `file:` dependency (the vendored engine-wasm swap path) is packed
-      # into the tarball as an unresolvable spec — swap it to the published
-      # range before releasing interscript
+      # the wasm engine ships INSIDE this package (packages/engine-wasm, reached
+      # through the ./engine-wasm subpath) — no file: dependency is expected any
+      # more; a file: spec would be packed into the tarball unresolvable
       - name: "Refuse to publish with file: dependencies"
         run: |
           node -e "
             const d = require('./package.json').dependencies || {};
             const bad = Object.entries(d).filter(([, v]) => String(v).startsWith('file:'));
             if (bad.length) {
-              console.error('::error::file: dependencies would be packed unresolvable — publish @interscript/engine-wasm and swap the spec before releasing interscript\n' + bad.map(([k, v]) => k + ' -> ' + v).join('\n'));
+              console.error('::error::file: dependencies would be packed unresolvable — the wasm engine ships inside this package (packages/engine-wasm); remove the file: spec before releasing interscript\n' + bad.map(([k, v]) => k + ' -> ' + v).join('\n'));
               process.exit(1);
             }
             console.log('no file: dependencies');
