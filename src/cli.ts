@@ -43,6 +43,11 @@ interface GlobalOpts {
   noCache: boolean
 }
 
+// The CLI serves compiled map files through filesystemStrategy, a host-only
+// channel, so it stays on the host executor until it loads ISC sources (the
+// wasm CLI is the interscript-ts#168 follow-up).
+const CLI_ENGINE = "host" as const
+
 function buildStrategies(opts: GlobalOpts): LoadStrategy[] {
   if (opts.http) {
     const httpOpts: { baseUrl: string; cacheKeyPrefix?: string } = { baseUrl: opts.http }
@@ -129,7 +134,7 @@ async function cmdTransliterate(args: string[], opts: GlobalOpts): Promise<numbe
   }
 
   reset()
-  configure({ strategies: buildStrategies(opts) })
+  configure({ strategies: buildStrategies(opts), engine: CLI_ENGINE })
 
   const inputText = values.input
     ? readFileSync(resolve(process.cwd(), values.input), "utf8")
@@ -178,7 +183,7 @@ async function cmdBatch(args: string[], opts: GlobalOpts): Promise<number> {
   }
 
   reset()
-  configure({ strategies: buildStrategies(opts) })
+  configure({ strategies: buildStrategies(opts), engine: CLI_ENGINE })
 
   const lines = readFileSync(resolve(process.cwd(), inputFile), "utf8")
     .split(/\r?\n/)
@@ -276,7 +281,7 @@ async function cmdDetect(args: string[], opts: GlobalOpts): Promise<number> {
   }
 
   reset()
-  configure({ strategies: buildStrategies(opts) })
+  configure({ strategies: buildStrategies(opts), engine: CLI_ENGINE })
 
   const mapsDir = opts.mapsDir ?? resolve(process.cwd(), "maps")
   if (!existsSync(mapsDir)) {

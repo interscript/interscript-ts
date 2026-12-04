@@ -45,7 +45,7 @@ const sources = loadSources()
 
 beforeAll(() => {
   reset()
-  configure({ strategies: [iscBundledStrategy(sources)] })
+  configure({ strategies: [iscBundledStrategy(sources)], engine: "host" })
 })
 
 function compile(code: string): CompiledMap {

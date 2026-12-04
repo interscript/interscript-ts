@@ -1,9 +1,14 @@
 # The wasm engine — adoption path for the interscript-rs core
 
-Status: the **host** engine (the TypeScript ISC parser + RegExp executor)
-stays the default. The wasm engine is opt-in (`configure({ engine })`),
-parity-gated in CI, and not yet flipped anywhere (interscript/api#40 is
-the companion issue for the worker). interscript-ts#167.
+Status: the **wasm** engine is the default (interscript-ts#168); an
+omitted `engine` (or `"wasm"`) selects it. The **host** engine (the
+TypeScript ISC parser + RegExp executor) is deprecated for
+transliteration (`engine: "host"`, one-time warning) and kept for the two
+jobs the wasm facade does not implement — `reverse()` and ML funcall maps
+through `transliterateAsync` — which the runtime routes to it
+automatically. The API worker (interscript/api#40) and the site run wasm
+first with the same fallback. The host executor's removal needs the core
+to cover those two jobs and a major release.
 
 ## What it is
 

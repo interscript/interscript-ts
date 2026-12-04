@@ -32,7 +32,7 @@ const KNOWN_PARTIAL = new Set<string>([]) // All diffs resolved!
 describe("parity with Ruby interpreter", () => {
   beforeAll(() => {
     reset()
-    configure({ strategies: [filesystemStrategy(MAPS_DIR)] })
+    configure({ strategies: [filesystemStrategy(MAPS_DIR)], engine: "host" })
   })
 
   if (fixtures.length === 0 || availableMaps.size === 0) {

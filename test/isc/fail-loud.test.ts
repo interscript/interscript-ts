@@ -39,7 +39,7 @@ system "T:tst-stage-missing:1" {
 
 function loadMap(src: string): string {
   const code = parseIsc(src, "probe").systemCode
-  configure({ strategies: [iscBundledStrategy({ [code]: src })] })
+  configure({ strategies: [iscBundledStrategy({ [code]: src })], engine: "host" })
   return code
 }
 
