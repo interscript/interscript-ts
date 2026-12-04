@@ -55,10 +55,17 @@ jobs:
           path: _maps
       - name: Symlink maps into ../maps
         run: ln -s "$PWD/_maps" "$GITHUB_WORKSPACE/../maps"
-      - name: Checkout the rs golden capture
+      - name: Read the vendored engine's source commit (PROVENANCE.md)
+        id: prov
+        run: |
+          c=$(grep -oE 'source commit \| `[0-9a-f]{40}`' packages/engine-wasm/PROVENANCE.md | grep -oE '[0-9a-f]{40}' | head -1)
+          test -n "$c" || { echo "no source commit in PROVENANCE.md" >&2; exit 1; }
+          echo "rs_commit=$c" >> "$GITHUB_OUTPUT"
+      - name: Checkout the rs golden capture (at the engine's source commit)
         uses: actions/checkout@v7
         with:
           repository: interscript/interscript-rs
+          ref: ${{ steps.prov.outputs.rs_commit }}
           path: _rs
           sparse-checkout: tests/golden
       - name: Symlink interscript-rs into ../interscript-rs
