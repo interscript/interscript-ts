@@ -9,16 +9,19 @@
  * The runtime is configured with a map loader (`strategies`) and an
  * execution engine. Callers can supply their own strategies (e.g. for
  * browser fetch, for fs reads) without modifying the interpreter (OCP),
- * and select the engine: the host TypeScript executor (default) or the
- * interscript-rs core compiled to WebAssembly (`wasmEngine`, see
- * docs/WASM-ENGINE.md). The runtime below holds no engine logic — it
- * applies the default stage and delegates.
+ * and select the engine: the interscript-rs core compiled to WebAssembly
+ * (the default; see docs/WASM-ENGINE.md) or the deprecated host TypeScript
+ * executor (`engine: "host"`). The runtime below holds no engine logic —
+ * it applies the default stage, keeps the host executor for the two jobs
+ * the wasm facade cannot do yet (`reverse()` and ML funcall maps through
+ * `transliterateAsync`), and delegates.
  */
 
 import type { DetectionResult, DetectOptions, SystemCode } from "./types.js"
 import type { LoadStrategy } from "./loader.js"
 import { HostEngine } from "./engine/host.js"
 import { WasmEngine } from "./engine/wasm.js"
+import { IscLoadError as IscLoadErrorValue } from "./isc/types.js"
 import type { Engine, LoadedMap } from "./engine/types.js"
 
 export {
@@ -101,13 +104,15 @@ export interface InterscriptConfig {
   /** Default stage to execute if not specified. Default: "main". */
   readonly defaultStage?: string
   /**
-   * The execution engine (interscript-ts#167). `"host"` (default; also
-   * what an omitted option means) is the TypeScript parser + RegExp
-   * executor over `strategies`. `"wasm"` is the interscript-rs core
-   * compiled to WebAssembly over the SAME strategies list (their source
-   * channels), or pass a `wasmEngine(...)` instance to configure it
-   * (pre-packed bundles, a platform-initialised module, ...). The host
-   * engine stays the default until the wasm engine reaches full parity.
+   * The execution engine (interscript-ts#167). `"wasm"` and an omitted
+   * option both mean the interscript-rs core compiled to WebAssembly over
+   * the SAME strategies list (their source channels); pass a
+   * `wasmEngine(...)` instance to configure it further (pre-packed
+   * bundles, a platform-initialised module, ...). `"host"` selects the
+   * legacy TypeScript parser + RegExp executor — deprecated for
+   * transliteration (interscript-ts#168) and kept for `reverse()` and ML
+   * funcall maps, which the wasm facade does not implement; the runtime
+   * routes those two jobs to the host executor automatically.
    */
   readonly engine?: Engine | "host" | "wasm"
 }
@@ -115,20 +120,51 @@ export interface InterscriptConfig {
 const DEFAULT_STAGE = "main"
 
 /** Resolve the configured engine selection into an `Engine`. */
+let hostDeprecationWarned = false
+function warnHostDeprecated(): void {
+  if (hostDeprecationWarned) return
+  hostDeprecationWarned = true
+  console.warn(
+    "[interscript] engine: \"host\" selects the deprecated TypeScript executor " +
+      "(interscript-ts#168). The wasm engine is the default — omit `engine` — and is " +
+      "byte-identical on the golden capture. The host executor is kept for reverse() " +
+      "and ML funcall maps, which the runtime routes to it automatically.",
+  )
+}
+
 function selectEngine(config: InterscriptConfig): Engine {
   const engine = config.engine
-  if (engine === undefined || engine === "host") return new HostEngine(config.strategies ?? [])
-  if (engine === "wasm") return new WasmEngine({ strategies: config.strategies ?? [] })
+  if (engine === "host") {
+    warnHostDeprecated()
+    return new HostEngine(config.strategies ?? [])
+  }
+  if (engine === undefined || engine === "wasm") {
+    return new WasmEngine({ strategies: config.strategies ?? [] })
+  }
   return engine
+}
+
+/** The wasm facade's message for a map it cannot build (an ML funcall map). */
+function isFuncallUnsupported(e: unknown): boolean {
+  return e instanceof IscLoadErrorValue && /unsupported: funcall/.test(e.message)
 }
 
 class InterscriptRuntime {
   private readonly _engine: Engine
+  private readonly _strategies: LoadStrategy[]
   private readonly defaultStage: string
+  /** Lazily created for `reverse()` and ML funcall maps when the wasm engine is selected. */
+  private _host?: HostEngine
 
   constructor(config: InterscriptConfig = {}) {
+    this._strategies = config.strategies ?? []
     this._engine = selectEngine(config)
     this.defaultStage = config.defaultStage ?? DEFAULT_STAGE
+  }
+
+  private host(): HostEngine {
+    this._host ??= new HostEngine(this._strategies)
+    return this._host
   }
 
   /** The configured engine (`kind` tells host from wasm). */
@@ -173,13 +209,20 @@ class InterscriptRuntime {
    * Also handles ML-powered maps (rababa, secryst) — use this instead
    * of transliterate() for any map that might contain ML funcalls.
    */
-  transliterateAsync(
+  async transliterateAsync(
     systemCode: SystemCode,
     input: string,
     stage?: string,
     language?: string,
   ): Promise<string> {
-    return this._engine.transliterateAsync(systemCode, input, stage ?? this.defaultStage, language)
+    try {
+      return await this._engine.transliterateAsync(systemCode, input, stage ?? this.defaultStage, language)
+    } catch (e) {
+      if (this._engine instanceof WasmEngine && isFuncallUnsupported(e)) {
+        return this.host().transliterateAsync(systemCode, input, stage ?? this.defaultStage, language)
+      }
+      throw e
+    }
   }
 
   /**
@@ -190,6 +233,10 @@ class InterscriptRuntime {
    * stage of the reversed document. Host engine only.
    */
   reverse(systemCode: SystemCode, input: string, stage?: string, language?: string): string {
+    // The wasm facade has no reverse; the host executor serves it (interscript-ts#168).
+    if (this._engine instanceof WasmEngine) {
+      return this.host().reverse(systemCode, input, stage ?? this.defaultStage, language)
+    }
     return this._engine.reverse(systemCode, input, stage ?? this.defaultStage, language)
   }
 
