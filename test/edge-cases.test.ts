@@ -16,7 +16,7 @@ const MAPS_DIR = resolve(dirname(fileURLToPath(import.meta.url)), "fixtures", "m
 describe("interpreter edge cases", () => {
   beforeAll(() => {
     reset()
-    configure({ strategies: [filesystemStrategy(MAPS_DIR)] })
+    configure({ strategies: [filesystemStrategy(MAPS_DIR)], engine: "host" })
   })
 
   it("empty input returns empty", () => {

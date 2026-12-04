@@ -50,17 +50,17 @@ describe("interscript-ts", () => {
 
   describe("transliterate", () => {
     it("substitutes literal strings", () => {
-      configure({ strategies: [makeStrategy(HELLOWORLD_MAP)] })
+      configure({ strategies: [makeStrategy(HELLOWORLD_MAP)], engine: "host" })
       expect(transliterate("test-helloworld-Latn-Latn-1", "hello")).toBe("world")
     })
 
     it("applies all rules in order", () => {
-      configure({ strategies: [makeStrategy(HELLOWORLD_MAP)] })
+      configure({ strategies: [makeStrategy(HELLOWORLD_MAP)], engine: "host" })
       expect(transliterate("test-helloworld-Latn-Latn-1", "hello there")).toBe("world th_r_")
     })
 
     it("throws MapNotFoundError for unknown system", () => {
-      configure({ strategies: [] })
+      configure({ strategies: [], engine: "host" })
       expect(() => transliterate("does-not-exist", "x")).toThrow(MapNotFoundError)
     })
   })
@@ -102,7 +102,7 @@ describe("interscript-ts", () => {
         aliases: new Map(),
         functions: new Map(),
       }
-      configure({ strategies: [makeStrategy(mapWithStageRef)] })
+      configure({ strategies: [makeStrategy(mapWithStageRef)], engine: "host" })
       expect(transliterate("test-stage-ref", "a")).toBe("Y")
     })
 
@@ -128,7 +128,7 @@ describe("interscript-ts", () => {
           ["downcase", { name: "downcase", impl: (s: string) => s.toLowerCase() }],
         ]),
       }
-      configure({ strategies: [makeStrategy(mapWithFn)] })
+      configure({ strategies: [makeStrategy(mapWithFn)], engine: "host" })
       expect(transliterate("test-funcall", "HELLO")).toBe("hello")
     })
   })
@@ -155,7 +155,7 @@ describe("interscript-ts", () => {
         aliases: new Map(),
         functions: new Map(),
       }
-      configure({ strategies: [makeStrategy(map)] })
+      configure({ strategies: [makeStrategy(map)], engine: "host" })
       expect(transliterate("test-escape", "a.b.c")).toBe("a_b_c")
     })
 
@@ -194,7 +194,7 @@ describe("interscript-ts", () => {
         ]),
         functions: new Map(),
       }
-      configure({ strategies: [makeStrategy(map)] })
+      configure({ strategies: [makeStrategy(map)], engine: "host" })
       expect(transliterate("test-alias", "hello world")).toBe("h_ll_ w_rld")
     })
   })

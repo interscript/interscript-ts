@@ -18,7 +18,7 @@ const fromDisk = filesystemStrategy(MAPS_DIR)
 describe("catalogue-driven detection", () => {
   it("ranks a caller-supplied candidate set", () => {
     reset()
-    configure({ strategies: [filesystemStrategy(MAPS_DIR)] })
+    configure({ strategies: [filesystemStrategy(MAPS_DIR)], engine: "host" })
     const results = detect("Антон", "Anton", { systems: [UKR, RUS] })
     expect(results[0]?.mapName).toBe(UKR)
     expect(results).toHaveLength(2)
@@ -28,6 +28,7 @@ describe("catalogue-driven detection", () => {
     reset()
     const loaded: string[] = []
     configure({
+      engine: "host",
       strategies: [
         async (code) => {
           const map = fromDisk(code)
@@ -45,6 +46,7 @@ describe("catalogue-driven detection", () => {
   it("detectAsync skips candidates that fail to load", async () => {
     reset()
     configure({
+      engine: "host",
       strategies: [async (code) => (code === RUS ? fromDisk(RUS) : undefined)],
     })
     const results = await detectAsync("Антон", "Anton", { systems: [RUS, "missing-system"] })
@@ -53,7 +55,7 @@ describe("catalogue-driven detection", () => {
 
   it("mapPattern composes with systems", () => {
     reset()
-    configure({ strategies: [filesystemStrategy(MAPS_DIR)] })
+    configure({ strategies: [filesystemStrategy(MAPS_DIR)], engine: "host" })
     const results = detect("Антон", "Anton", { systems: [UKR, RUS], mapPattern: "*rus*" })
     expect(results.map((r) => r.mapName)).toEqual([RUS])
   })

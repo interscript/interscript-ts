@@ -83,11 +83,15 @@ configure({ strategies: [filesystemStrategy("./maps")] })
 // reads `./maps/<systemCode>.json` on demand, caches
 ```
 
-## Engines: host (default) and wasm
+## Engines: wasm (default) and host
 
 Two engines implement one contract (`Engine`, `src/engine/types.ts`).
-The **host** engine — the TypeScript ISC parser + RegExp executor — is the
-default and stays the default. The **wasm** engine is the
+The **wasm** engine is the default: it is byte-identical to the host
+engine on the golden capture and uses about a third of its memory. The
+**host** engine — the TypeScript ISC parser + RegExp executor — is
+deprecated for transliteration (`engine: "host"`) and kept for `reverse()`
+and ML funcall maps, which the runtime routes to it automatically. The
+**wasm** engine is the
 [interscript-rs](https://github.com/interscript/interscript-rs) core
 compiled to WebAssembly, fed ISC *source* through the same strategies
 list. It ships **inside this package** — the payload is vendored at

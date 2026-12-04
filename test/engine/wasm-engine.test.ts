@@ -48,10 +48,13 @@ afterEach(() => {
 })
 
 describe("engine selection", () => {
-  it("the default runtime is the host engine", () => {
+  it("the default runtime is the wasm engine; `engine: 'host'` selects the host executor", () => {
     reset()
-    expect(engine().kind).toBe("host")
+    expect(engine().kind).toBe("wasm")
     configure({ strategies: [iscBundledStrategy(wf1)] })
+    expect(engine().kind).toBe("wasm")
+    expect(isCompiledMap(loadMap(LANGS))).toBe(false)
+    configure({ strategies: [iscBundledStrategy(wf1)], engine: "host" })
     expect(engine().kind).toBe("host")
     expect(isCompiledMap(loadMap(LANGS))).toBe(true)
   })
@@ -299,7 +302,7 @@ describe("wasm engine — async source strategies", () => {
 })
 
 describe("wasm engine — gaps by construction", () => {
-  it("reverse mode is host-only", () => {
+  it("reverse mode: the wasm engine throws, the runtime routes it to the host", () => {
     const sources: Sources = { ...wf1, ...rev }
     const host = new HostEngine([iscBundledStrategy(sources)])
     const wasm = new WasmEngine({ strategies: [iscBundledStrategy(sources)] })
@@ -308,7 +311,8 @@ describe("wasm engine — gaps by construction", () => {
     configure({ strategies: [iscBundledStrategy(sources)] })
     expect(reverse("rev:dep-main", "pem")).toBe("mem")
     configure({ strategies: [iscBundledStrategy(sources)], engine: wasm })
-    expect(() => reverse("rev:dep-main", "pem")).toThrow(UnsupportedOperationError)
+    // The runtime routes reverse() to the host executor automatically.
+    expect(reverse("rev:dep-main", "pem")).toBe("mem")
     // the forward direction is unaffected
     expect(transliterate("rev:dep-main", "pem")).toBe(
       host.transliterate("rev:dep-main", "pem", "main"),

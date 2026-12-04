@@ -113,7 +113,7 @@ describe("httpStrategy", () => {
 
   it("works end-to-end with transliterateAsync", async () => {
     mockFetch(SAMPLE_MAP)
-    configure({ strategies: [httpStrategy({ baseUrl: "https://example.com/maps" })] })
+    configure({ strategies: [httpStrategy({ baseUrl: "https://example.com/maps" })], engine: "host" })
     const result = await transliterateAsync("test-x-x-x-x", "x")
     expect(result).toBe("y")
   })
@@ -122,7 +122,7 @@ describe("httpStrategy", () => {
     // bundledStrategy first (cache hit), httpStrategy as fallback
     const bundled = bundledStrategy({ "test-x-x-x-x": SAMPLE_MAP })
     const http = httpStrategy({ baseUrl: "https://example.com/maps" })
-    configure({ strategies: [bundled, http] })
+    configure({ strategies: [bundled, http], engine: "host" })
     const result = await transliterateAsync("test-x-x-x-x", "x")
     expect(result).toBe("y")
   })

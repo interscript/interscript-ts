@@ -411,7 +411,7 @@ describe("registry", () => {
         aliases: new Map(),
         functions: new Map(),
       }
-      configure({ strategies: [(code: string) => (code === map.systemCode ? map : undefined)] })
+      configure({ strategies: [(code: string) => (code === map.systemCode ? map : undefined)], engine: "host" })
       await expect(transliterateAsync("test-secryst-funcall", "abc")).rejects.toThrow(
         /unknown model id 'nope-1.0'/,
       )
