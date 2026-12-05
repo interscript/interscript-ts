@@ -125,7 +125,7 @@ function warnHostDeprecated(): void {
   if (hostDeprecationWarned) return
   hostDeprecationWarned = true
   console.warn(
-    "[interscript] engine: \"host\" selects the deprecated TypeScript executor " +
+    '[interscript] engine: "host" selects the deprecated TypeScript executor ' +
       "(interscript-ts#168). The wasm engine is the default — omit `engine` — and is " +
       "byte-identical on the golden capture. The host executor is kept for reverse() " +
       "and ML funcall maps, which the runtime routes to it automatically.",
@@ -216,10 +216,20 @@ class InterscriptRuntime {
     language?: string,
   ): Promise<string> {
     try {
-      return await this._engine.transliterateAsync(systemCode, input, stage ?? this.defaultStage, language)
+      return await this._engine.transliterateAsync(
+        systemCode,
+        input,
+        stage ?? this.defaultStage,
+        language,
+      )
     } catch (e) {
       if (this._engine instanceof WasmEngine && isFuncallUnsupported(e)) {
-        return this.host().transliterateAsync(systemCode, input, stage ?? this.defaultStage, language)
+        return this.host().transliterateAsync(
+          systemCode,
+          input,
+          stage ?? this.defaultStage,
+          language,
+        )
       }
       throw e
     }

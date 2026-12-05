@@ -113,7 +113,10 @@ describe("httpStrategy", () => {
 
   it("works end-to-end with transliterateAsync", async () => {
     mockFetch(SAMPLE_MAP)
-    configure({ strategies: [httpStrategy({ baseUrl: "https://example.com/maps" })], engine: "host" })
+    configure({
+      strategies: [httpStrategy({ baseUrl: "https://example.com/maps" })],
+      engine: "host",
+    })
     const result = await transliterateAsync("test-x-x-x-x", "x")
     expect(result).toBe("y")
   })
