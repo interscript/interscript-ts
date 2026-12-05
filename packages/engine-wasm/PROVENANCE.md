@@ -86,7 +86,7 @@ carries `packages/engine-wasm`, and the `exports` map serves
 `./engine-wasm` (`types` → `engine.d.ts`, `default` → `engine.js`) and
 `./engine-wasm/engine_bg.wasm`. The engine keeps its own licence
 (`BSD-3-Clause`, `LICENSE` here); the `interscript` package is
-`BSD-2-Clause`.
+`BSD-3-Clause` as well.
 
 ## How the runtime reaches it
 
