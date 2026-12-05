@@ -68,7 +68,7 @@
     "url": "git+https://github.com/interscript/interscript-ts.git"
   },
   "author": "Ribose Inc. <open.source@ribose.com>",
-  "license": "BSD-2-Clause",
+  "license": "BSD-3-Clause",
   "bugs": {
     "url": "https://github.com/interscript/interscript-ts/issues"
   },
