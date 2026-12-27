@@ -22,10 +22,7 @@
  * Direct port — same shape, same edge cases.
  */
 
-import { ARAB_CHARS_NO_SPACE } from "./haraqat.js"
-
 const HARAQAT_SET = new Set(["ْ", "ّ", "ٌ", "ٍ", "ِ", "ً", "َ", "ُ"])
-const ARAB_CHARS_SET = new Set(ARAB_CHARS_NO_SPACE)
 
 interface Pivot {
   idxDia: number
@@ -43,10 +40,11 @@ function buildPivotMap(dOriginal: readonly string[], dDiacritized: readonly stri
     const cDia = dDiacritized[idxDia]!
     for (let i = idxOri; i <= dOriginal.length; i++) {
       if (cDia === dOriginal[i]) {
+        // Ruby keeps the matched index for the next search (no +1), so a
+        // repeated letter in the diacritized string may re-match the same
+        // original character — mirrored verbatim for parity.
         idxOri = i
         out.push({ idxDia, idxOri })
-        // Skip past arabic letters to avoid double-counting
-        if (ARAB_CHARS_SET.has(cDia)) idxOri++
         break
       }
     }

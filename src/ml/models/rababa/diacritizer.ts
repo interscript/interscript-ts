@@ -54,43 +54,47 @@ class RababaModelImpl implements RababaModel {
   }
 
   async diacritize(text: string): Promise<string> {
-    // Truncate if too long
-    let truncated = text
+    // Ruby `Diacritizer#diacritize_text`: the original is stripped first
+    // (Ruby `String#strip` — ASCII whitespace and NUL only), the MODEL
+    // input is truncated with the gem's inclusive `text[0..max_len]`
+    // (maxLen + 1 characters survive), and the reconcile step receives
+    // the FULL stripped original.
+    const original = rubyStrip(text)
+    let truncated = original
     if (truncated.length > this.config.maxLen) {
-      truncated = truncated.slice(0, this.config.maxLen)
+      truncated = truncated.slice(0, this.config.maxLen + 1)
     }
 
     // Clean → strip existing diacritics → encode
     const cleaned = this.encoder.clean(truncated)
     const stripped = this.stripDiacritics(cleaned)
     const sequence = this.encoder.inputToSequence(stripped)
-    if (sequence.length === 0) return truncated
 
-    // Replicate the sequence batch_size times, padded to maxLen.
-    // The trained rababa model is fixed-shape [batch_size, max_len].
-    // We replicate the input row batch_size times (matching Ruby's
-    // diacritize_text) and pad each row to maxLen with the pad token.
+    // Replicate the sequence batch_size times. The trained rababa model
+    // is fixed-shape [batch_size, max_len]: the gem pads a shorter row
+    // to max_len with the pad token and never truncates a longer one.
     const batchSize = this.config.batchSize
     const maxLen = this.config.maxLen
     const padToken = this.encoder.inputPadId
-    const flat: number[] = []
-    for (let b = 0; b < batchSize; b++) {
-      for (let i = 0; i < maxLen; i++) {
-        flat.push(i < sequence.length ? sequence[i]! : padToken)
-      }
+    const rowLen = Math.max(sequence.length, maxLen)
+    const padded: number[] = []
+    for (let i = 0; i < rowLen; i++) {
+      padded.push(i < sequence.length ? sequence[i]! : padToken)
     }
+    const flat: number[] = []
+    for (let b = 0; b < batchSize; b++) flat.push(...padded)
 
-    // Inference: {src, lengths}
+    // Inference: {src, lengths} — the gem passes seq.length as the length.
     const src: Tensor = {
       name: "src",
       type: "int64",
       data: new BigInt64Array(flat.map((n) => BigInt(n))),
-      dims: [batchSize, maxLen],
+      dims: [batchSize, rowLen],
     }
     const lengths: Tensor = {
       name: "lengths",
       type: "int64",
-      data: new BigInt64Array(Array(batchSize).fill(BigInt(maxLen))),
+      data: new BigInt64Array(Array(batchSize).fill(BigInt(rowLen))),
       dims: [batchSize],
     }
     const outputs = await this.session.run({ src, lengths })
@@ -99,9 +103,11 @@ class RababaModelImpl implements RababaModel {
     const out = outputs[this.session.outputNames[0]!]
     if (!out) throw new Error("Rababa model produced no output")
 
-    const preds = argmaxBatch(out, sequence.length)
-    const combined = combineTextAndHaraqat(sequence, preds, this.encoder.inputPadId)
-    return reconcileStrings(cleaned, combined)
+    const preds = argmaxBatch(out, rowLen)
+    // The gem combines over the PADDED row (its loop drops the last slot,
+    // a pad for a short input, the last symbol when the row is full).
+    const combined = combineTextAndHaraqat(padded, preds, this.encoder.inputPadId)
+    return reconcileStrings(original, combined)
   }
 
   /** Unified MLModel interface — delegates to diacritize. */
@@ -142,7 +148,9 @@ function argmaxBatch(tensor: Tensor, seqLen: number): number[] {
     for (let c = 0; c < classCount; c++) {
       const v =
         typeof data[base + c] === "bigint" ? Number(data[base + c]) : (data[base + c] as number)
-      if (v > bestVal) {
+      // Ruby's argmax is `r.each_with_index.max[1]`: the [value, index]
+      // pair comparison gives ties to the LARGEST index.
+      if (v >= bestVal) {
         bestVal = v
         best = c
       }
@@ -162,15 +170,15 @@ function combineTextAndHaraqat(
   padId: number,
 ): string {
   let text = ""
-  for (let i = 0; i < vecTxt.length; i++) {
+  // The gem's loop increments i and breaks once i == length, so the last
+  // element is never emitted (a padded row's last slot is a pad anyway);
+  // target id 0 is the literal "P" of the gem's table, not a skip.
+  for (let i = 0; i < vecTxt.length - 1; i++) {
     const txt = vecTxt[i]!
     if (txt === padId) break
     const haraq = vecHaraqat[i] ?? 0
     const symbol = INPUT_ID_TO_SYMBOL[txt] ?? ""
     const haraqStr = ID_TO_HARAAQAT[haraq] ?? ""
-    // Skip the pad and unused start tokens in the target vocab —
-    // they decode to "P" or "" and shouldn't appear in output.
-    if (haraqStr === "P") continue
     text += symbol + haraqStr
   }
   return text
@@ -204,4 +212,21 @@ function parseConfig(raw: string | Uint8Array | undefined): RababaConfig {
   } catch {
     return DEFAULT_CONFIG
   }
+}
+
+/** Ruby `String#strip`: null, tab, LF, VT, FF, CR and space (ASCII only). */
+function rubyStrip(text: string): string {
+  const isStrip = (c: string): boolean =>
+    c === "\0" ||
+    c === "\t" ||
+    c === "\n" ||
+    c === "\u000b" ||
+    c === "\f" ||
+    c === "\r" ||
+    c === " "
+  let start = 0
+  let end = text.length
+  while (start < end && isStrip(text[start]!)) start++
+  while (end > start && isStrip(text[end - 1]!)) end--
+  return text.slice(start, end)
 }
