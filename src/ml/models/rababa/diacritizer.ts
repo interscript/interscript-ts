@@ -214,7 +214,19 @@ function parseConfig(raw: string | Uint8Array | undefined): RababaConfig {
   }
 }
 
-/** Ruby `String#strip`: ASCII whitespace and NUL only (not Unicode spaces). */
+/** Ruby `String#strip`: null, tab, LF, VT, FF, CR and space (ASCII only). */
 function rubyStrip(text: string): string {
-  return text.replace(/^[\0\t\n\v\f\r ]+/, "").replace(/[\0\t\n\v\f\r ]+$/, "")
+  const isStrip = (c: string): boolean =>
+    c === "\0" ||
+    c === "\t" ||
+    c === "\n" ||
+    c === "\u000b" ||
+    c === "\f" ||
+    c === "\r" ||
+    c === " "
+  let start = 0
+  let end = text.length
+  while (start < end && isStrip(text[start]!)) start++
+  while (end > start && isStrip(text[end - 1]!)) end--
+  return text.slice(start, end)
 }
