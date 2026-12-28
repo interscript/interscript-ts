@@ -198,6 +198,23 @@ export type InitInput = RequestInfo | URL | Response | BufferSource | WebAssembl
 
 export interface InitOutput {
     readonly memory: WebAssembly.Memory;
+    readonly iscrs_alloc: (a: number) => number;
+    readonly iscrs_engine_free: (a: number) => void;
+    readonly iscrs_engine_new: () => number;
+    readonly iscrs_free: (a: number, b: number) => void;
+    readonly iscrs_has_map: (a: number, b: number, c: number) => number;
+    readonly iscrs_last_error: (a: number, b: number, c: number) => number;
+    readonly iscrs_last_load_report: (a: number, b: number, c: number) => number;
+    readonly iscrs_load_bundle: (a: number, b: number, c: number) => number;
+    readonly iscrs_load_map: (a: number, b: number, c: number, d: number, e: number) => number;
+    readonly iscrs_map_count: (a: number) => number;
+    readonly iscrs_map_info: (a: number, b: number, c: number, d: number, e: number) => number;
+    readonly iscrs_map_names: (a: number, b: number, c: number) => number;
+    readonly iscrs_run_map_tests: (a: number, b: number, c: number, d: number, e: number) => number;
+    readonly iscrs_transliterate: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => number;
+    readonly iscrs_transliterate_lang: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => number;
+    readonly iscrs_transliterate_stage: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number) => number;
+    readonly iscrs_version: (a: number, b: number) => number;
     readonly __wbg_engine_free: (a: number, b: number) => void;
     readonly __wbg_loadreport_free: (a: number, b: number) => void;
     readonly __wbg_mapinfo_free: (a: number, b: number) => void;

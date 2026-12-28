@@ -172,7 +172,7 @@ same-session ratios; re-measure with `tools/wasm-parity/coldstart.mjs`.
 
 | artifact | raw | gzip |
 | --- | ---: | ---: |
-| `engine_bg.wasm` | 2 532 541 B (2.42 MiB) | 933 668 B |
+| `engine_bg.wasm` | 2 647 885 B (2.53 MiB) | 968 296 B |
 | `engine.js` (glue) | 31 197 B | 5 816 B |
 | payload as shipped (7 files, `packages/engine-wasm/` inside the `interscript` tarball) | 2.6 MB unpacked | the `interscript` tarball grows from 201 kB to 1.17 MB packed (`npm pack --dry-run`, npm 11.9.0) |
 | bundle: 10-map closure | 574 985 B | 102 061 B |

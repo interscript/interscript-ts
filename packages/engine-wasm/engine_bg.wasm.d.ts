@@ -1,6 +1,23 @@
 /* tslint:disable */
 /* eslint-disable */
 export const memory: WebAssembly.Memory;
+export const iscrs_alloc: (a: number) => number;
+export const iscrs_engine_free: (a: number) => void;
+export const iscrs_engine_new: () => number;
+export const iscrs_free: (a: number, b: number) => void;
+export const iscrs_has_map: (a: number, b: number, c: number) => number;
+export const iscrs_last_error: (a: number, b: number, c: number) => number;
+export const iscrs_last_load_report: (a: number, b: number, c: number) => number;
+export const iscrs_load_bundle: (a: number, b: number, c: number) => number;
+export const iscrs_load_map: (a: number, b: number, c: number, d: number, e: number) => number;
+export const iscrs_map_count: (a: number) => number;
+export const iscrs_map_info: (a: number, b: number, c: number, d: number, e: number) => number;
+export const iscrs_map_names: (a: number, b: number, c: number) => number;
+export const iscrs_run_map_tests: (a: number, b: number, c: number, d: number, e: number) => number;
+export const iscrs_transliterate: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => number;
+export const iscrs_transliterate_lang: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => number;
+export const iscrs_transliterate_stage: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number) => number;
+export const iscrs_version: (a: number, b: number) => number;
 export const __wbg_engine_free: (a: number, b: number) => void;
 export const __wbg_loadreport_free: (a: number, b: number) => void;
 export const __wbg_mapinfo_free: (a: number, b: number) => void;
