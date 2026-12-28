@@ -36,13 +36,13 @@ jobs:
       - name: Assert the pinned golden ref matches the vendored engine's PROVENANCE
         run: |
           c=$(grep -oE 'source commit \| `[0-9a-f]{40}`' packages/engine-wasm/PROVENANCE.md | grep -oE '[0-9a-f]{40}' | head -1)
-          test "$c" = "2e7c531a6d28670a220c3d53cba1b4434073f56b" || {
+          test "$c" = "6b9ccc109fc8f02629c840c868580d8e51a27860" || {
             echo "PROVENANCE.md source commit ($c) differs from the rs golden ref pinned in this workflow; update both together" >&2; exit 1; }
       - name: Checkout the rs golden capture (the vendored engine's source commit; keep in sync with PROVENANCE.md)
         uses: actions/checkout@v7
         with:
           repository: interscript/interscript-rs
-          ref: 2e7c531a6d28670a220c3d53cba1b4434073f56b
+          ref: 6b9ccc109fc8f02629c840c868580d8e51a27860
           path: _rs
           sparse-checkout: tests/golden
           persist-credentials: false

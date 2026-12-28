@@ -377,13 +377,16 @@ describe("wasm engine — lifecycle", () => {
     expect(wasm.transliterate(DEP, "ะทก", "main")).toBe("othk")
   })
 
-  it("the corpus ML map is the one map that cannot build (skipped without the sibling)", () => {
+  it("the corpus ML map loads; running it in wasm refuses (skipped without the sibling)", () => {
     const corpus = corpusSources()
     if (!corpus) return
     const wasm = new WasmEngine({ strategies: [iscBundledStrategy(corpus)] })
-    expect(() => wasm.loadMap("var-ara-Arab-Arab-rababa")).toThrow(IscLoadError)
-    expect(wasm.loadedMaps()).toEqual([])
-    // a known-good map from the corpus still loads after the failure
+    // Since engine 0.4.5 the rababa funcall is a recognised funcall: the
+    // map loads, and the wasm build (no ml feature) refuses at run.
+    wasm.loadMap("var-ara-Arab-Arab-rababa")
+    expect(wasm.loadedMaps()).toContain("var-ara-Arab-Arab-rababa")
+    expect(() => wasm.transliterate("var-ara-Arab-Arab-rababa", "قطر", "main")).toThrow(IscLoadError)
+    // a known-good map from the corpus still loads
     expect(wasm.transliterate("iso-rus-Cyrl-Latn-9-2026", "Кириллица", "main")).toBe("Kirillica")
     expect(
       wasm.detect("Кириллица", "Kirillica", { systems: ["iso-rus-Cyrl-Latn-9-2026"] })[0]?.distance,
