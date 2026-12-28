@@ -385,7 +385,9 @@ describe("wasm engine — lifecycle", () => {
     // map loads, and the wasm build (no ml feature) refuses at run.
     wasm.loadMap("var-ara-Arab-Arab-rababa")
     expect(wasm.loadedMaps()).toContain("var-ara-Arab-Arab-rababa")
-    expect(() => wasm.transliterate("var-ara-Arab-Arab-rababa", "قطر", "main")).toThrow(IscLoadError)
+    expect(() => wasm.transliterate("var-ara-Arab-Arab-rababa", "قطر", "main")).toThrow(
+      IscLoadError,
+    )
     // a known-good map from the corpus still loads
     expect(wasm.transliterate("iso-rus-Cyrl-Latn-9-2026", "Кириллица", "main")).toBe("Kirillica")
     expect(
