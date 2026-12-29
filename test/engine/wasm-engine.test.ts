@@ -349,6 +349,30 @@ describe("wasm engine — gaps by construction", () => {
     // Missing under both spellings: MapNotFoundError naming the request.
     expect(() => wasm.loadMap("rev-y-Latn-Cyrl-9")).toThrow(MapNotFoundError)
   })
+
+  it("a real map is not shadowed by an already-loaded reverse-name sibling", async () => {
+    // Two real maps, a reverse-name pair (the masm-mon Cyrl→Latn / Latn→Cyrl
+    // shape): loading the forward one first must not make the other resolve
+    // to the forward document reversed.
+    const sources: Sources = {
+      "rev-pair-Cyrl-Latn-1": 'system "rev-pair-Cyrl-Latn-1" {\nstage main { sub "б" "b" }\n}\n',
+      "rev-pair-Latn-Cyrl-1": 'system "rev-pair-Latn-Cyrl-1" {\nstage main { sub "b" "β" }\n}\n',
+    }
+    const wasm = new WasmEngine({ strategies: [iscBundledStrategy(sources)] })
+    expect(wasm.transliterate("rev-pair-Cyrl-Latn-1", "б", "main")).toBe("b")
+    // Own document (b -> β), not the forward document reversed (b -> б).
+    expect(wasm.transliterate("rev-pair-Latn-Cyrl-1", "b", "main")).toBe("β")
+    expect(wasm.loadMap("rev-pair-Latn-Cyrl-1").systemCode).toBe("rev-pair-Latn-Cyrl-1")
+
+    const wasm2 = new WasmEngine({ strategies: [iscBundledStrategy(sources)] })
+    expect(wasm2.transliterate("rev-pair-Latn-Cyrl-1", "b", "main")).toBe("β")
+    expect(wasm2.transliterate("rev-pair-Cyrl-Latn-1", "б", "main")).toBe("b")
+
+    // Async path: same precedence.
+    const wasm3 = new WasmEngine({ strategies: [iscBundledStrategy(sources)] })
+    await wasm3.loadMapAsync("rev-pair-Cyrl-Latn-1")
+    expect(await wasm3.transliterateAsync("rev-pair-Latn-Cyrl-1", "b", "main")).toBe("β")
+  })
 })
 
 describe("wasm engine — lifecycle", () => {
