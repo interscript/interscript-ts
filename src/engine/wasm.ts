@@ -170,16 +170,16 @@ export class WasmEngine implements Engine {
 
   loadMap(systemCode: SystemCode): LoadedMap {
     const core = this.liveCore()
-    if (!core.hasMap(systemCode) && this.reverseForward(core, systemCode) === undefined) {
-      this.commit(core, systemCode, this.resolveClosureSync(systemCode))
+    if (!core.hasMap(systemCode)) {
+      this.commit(core, systemCode, this.resolveClosureSync(core, systemCode))
     }
     return this.info(core, systemCode)
   }
 
   async loadMapAsync(systemCode: SystemCode): Promise<LoadedMap> {
     const core = await this.boot()
-    if (!core.hasMap(systemCode) && this.reverseForward(core, systemCode) === undefined) {
-      this.commit(core, systemCode, await this.resolveClosureAsync(systemCode))
+    if (!core.hasMap(systemCode)) {
+      this.commit(core, systemCode, await this.resolveClosureAsync(core, systemCode))
     }
     return this.info(core, systemCode)
   }
@@ -336,12 +336,12 @@ export class WasmEngine implements Engine {
   }
 
   /**
-   * The forward code behind a reverse-name request, if the instance
+   * The forward code behind a reverse-name request when the instance
    * already holds it (a pre-packed bundle, or an earlier load): records
-   * the alias. `undefined` when the requested code is not a reverse-name
-   * sibling of a loaded map.
+   * the alias. Only consulted after the requested root has NO source of
+   * its own — a real map always wins over its reverse-name sibling.
    */
-  private reverseForward(core: WasmEngineInstance, systemCode: SystemCode): SystemCode | undefined {
+  private reverseAlias(core: WasmEngineInstance, systemCode: SystemCode): SystemCode | undefined {
     const forward = reverseName(systemCode)
     if (forward === systemCode || !core.hasMap(forward)) return undefined
     this.reverseAliases.set(systemCode, forward)
@@ -353,17 +353,21 @@ export class WasmEngine implements Engine {
    * synchronously. A strategy returning a Promise is a miss here — the
    * root then raises `MapNotFoundError` with the async hint. A root no
    * strategy provides is retried under `reverseName` (`DSL.parse`
-   * parity): the forward closure loads, the alias is recorded, and the
-   * core runs the requested (reversed) code against its reverse-name
-   * fallback.
+   * parity): the forward closure loads (or is already loaded), the alias
+   * is recorded, and the core runs the requested (reversed) code against
+   * its reverse-name fallback.
    */
-  private resolveClosureSync(systemCode: SystemCode): Map<string, string> {
+  private resolveClosureSync(
+    core: WasmEngineInstance,
+    systemCode: SystemCode,
+  ): Map<string, string> {
     try {
       return this.walkSync(systemCode)
     } catch (e) {
       if (!(e instanceof MapNotFoundError)) throw e
       const forward = reverseName(systemCode)
       if (forward === systemCode) throw e
+      if (this.reverseAlias(core, systemCode) !== undefined) return new Map()
       let closure: Map<string, string>
       try {
         closure = this.walkSync(forward)
@@ -399,13 +403,17 @@ export class WasmEngine implements Engine {
   }
 
   /** The async twin of `resolveClosureSync`, reverse-name fallback included. */
-  private async resolveClosureAsync(systemCode: SystemCode): Promise<Map<string, string>> {
+  private async resolveClosureAsync(
+    core: WasmEngineInstance,
+    systemCode: SystemCode,
+  ): Promise<Map<string, string>> {
     try {
       return await this.walkAsync(systemCode)
     } catch (e) {
       if (!(e instanceof MapNotFoundError)) throw e
       const forward = reverseName(systemCode)
       if (forward === systemCode) throw e
+      if (this.reverseAlias(core, systemCode) !== undefined) return new Map()
       let closure: Map<string, string>
       try {
         closure = await this.walkAsync(forward)
