@@ -176,9 +176,11 @@ class InterscriptRuntime {
    * Pre-load a map so subsequent transliterate() calls are fast.
    * Throws MapNotFoundError if the map can't be located.
    *
-   * Host engine: returns the compiled map (with the ruby
-   * `Interscript::DSL.parse` reverse-name fallback). Wasm engine: loads
-   * the map's closure into the wasm instance and returns its descriptor.
+   * Host engine: returns the compiled map. Both engines carry the ruby
+   * `Interscript::DSL.parse` reverse-name fallback (a missing map whose
+   * reverse-named sibling exists runs that sibling reversed). Wasm
+   * engine: loads the map's closure into the wasm instance and returns
+   * its descriptor.
    */
   loadMap(systemCode: SystemCode): LoadedMap {
     return this._engine.loadMap(systemCode)

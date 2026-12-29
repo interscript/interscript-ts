@@ -21,14 +21,18 @@
  * in a memory-capped isolate.
  *
  * Gaps vs the host engine, by construction of the wasm facade:
- *   - `reverse()` throws `UnsupportedOperationError` (no reverse in the
- *     facade) — reverse mode is host-only.
+ *   - `reverse()` throws `UnsupportedOperationError` (the shipped
+ *     engine-wasm facade has no reverse entry point; interscript-rs#99
+ *     adds one for the next binary) — reverse mode is host-only for now.
  *   - ML funcall maps (rababa / secryst) fail to load in wasm
  *     (`unsupported: …` → `IscLoadError`); the host runs them through
  *     `transliterateAsync`.
- *   - the ruby reverse-name load fallback (`loadMap("x-Latn-Cyrl-y")`
- *     serving the reverse of `x-Cyrl-Latn-y`) needs a reverse too — a
- *     missing map is a `MapNotFoundError`.
+ *
+ * The ruby reverse-name load fallback (`loadMap("x-Latn-Cyrl-y")` serving
+ * the reverse of `x-Cyrl-Latn-y`, `DSL.parse` parity) IS served: the
+ * adapter loads the forward closure when the requested code has no source
+ * and calls the core with the requested (reversed) code — the core's own
+ * `resolve()` reverses the loaded forward document (interscript-rs#76).
  */
 
 import type { DetectionResult, DetectOptions, SystemCode } from "../types.js"
@@ -42,6 +46,7 @@ import {
 } from "../errors.js"
 import { IscLoadError } from "../isc/types.js"
 import { detectCandidates } from "../detector.js"
+import { reverseName } from "../reverse.js"
 import {
   type Engine,
   type EngineMapInfo,
@@ -117,6 +122,8 @@ export class WasmEngine implements Engine {
   private readonly moduleOption: WasmEngineModule | undefined
   private readonly loadModuleOption: (() => Promise<WasmEngineModule>) | undefined
   private readonly bundles: readonly string[]
+  /** Requested reverse-name code -> loaded forward code (`DSL.parse` fallback). */
+  private readonly reverseAliases = new Map<SystemCode, SystemCode>()
   private core: WasmEngineInstance | undefined
   private disposed = false
 
@@ -163,13 +170,15 @@ export class WasmEngine implements Engine {
 
   loadMap(systemCode: SystemCode): LoadedMap {
     const core = this.liveCore()
-    if (!core.hasMap(systemCode)) this.commit(core, systemCode, this.resolveClosureSync(systemCode))
+    if (!core.hasMap(systemCode) && this.reverseForward(core, systemCode) === undefined) {
+      this.commit(core, systemCode, this.resolveClosureSync(systemCode))
+    }
     return this.info(core, systemCode)
   }
 
   async loadMapAsync(systemCode: SystemCode): Promise<LoadedMap> {
     const core = await this.boot()
-    if (!core.hasMap(systemCode)) {
+    if (!core.hasMap(systemCode) && this.reverseForward(core, systemCode) === undefined) {
       this.commit(core, systemCode, await this.resolveClosureAsync(systemCode))
     }
     return this.info(core, systemCode)
@@ -177,7 +186,11 @@ export class WasmEngine implements Engine {
 
   /** Maps in the instance, dependencies included. */
   loadedMaps(): readonly SystemCode[] {
-    return this.core?.mapNames() ?? []
+    const names = new Set(this.core?.mapNames() ?? [])
+    for (const [alias, forward] of this.reverseAliases) {
+      if (names.has(forward)) names.add(alias)
+    }
+    return [...names].sort()
   }
 
   // --------------------------------------------------------------------
@@ -305,10 +318,14 @@ export class WasmEngine implements Engine {
   }
 
   private info(core: WasmEngineInstance, systemCode: SystemCode): EngineMapInfo {
-    const info = core.mapInfo(systemCode)
+    const forward = this.reverseAliases.get(systemCode)
+    const info = core.mapInfo(forward ?? systemCode)
     if (!info) throw new MapNotFoundError(systemCode)
     const out: EngineMapInfo = {
-      systemCode: info.systemCode,
+      // A reverse-name alias is a reversed document: its system code is
+      // the forward code reversed, exactly as the host engine's
+      // reverseMap reports it.
+      systemCode: forward === undefined ? info.systemCode : reverseName(info.systemCode),
       stages: info.stages,
       rulesets: info.rulesets,
       dependencies: info.dependencies,
@@ -319,11 +336,47 @@ export class WasmEngine implements Engine {
   }
 
   /**
+   * The forward code behind a reverse-name request, if the instance
+   * already holds it (a pre-packed bundle, or an earlier load): records
+   * the alias. `undefined` when the requested code is not a reverse-name
+   * sibling of a loaded map.
+   */
+  private reverseForward(core: WasmEngineInstance, systemCode: SystemCode): SystemCode | undefined {
+    const forward = reverseName(systemCode)
+    if (forward === systemCode || !core.hasMap(forward)) return undefined
+    this.reverseAliases.set(systemCode, forward)
+    return forward
+  }
+
+  /**
    * The not-yet-loaded closure of `systemCode`, sources resolved
    * synchronously. A strategy returning a Promise is a miss here — the
-   * root then raises `MapNotFoundError` with the async hint.
+   * root then raises `MapNotFoundError` with the async hint. A root no
+   * strategy provides is retried under `reverseName` (`DSL.parse`
+   * parity): the forward closure loads, the alias is recorded, and the
+   * core runs the requested (reversed) code against its reverse-name
+   * fallback.
    */
   private resolveClosureSync(systemCode: SystemCode): Map<string, string> {
+    try {
+      return this.walkSync(systemCode)
+    } catch (e) {
+      if (!(e instanceof MapNotFoundError)) throw e
+      const forward = reverseName(systemCode)
+      if (forward === systemCode) throw e
+      let closure: Map<string, string>
+      try {
+        closure = this.walkSync(forward)
+      } catch (forwardError) {
+        if (forwardError instanceof MapNotFoundError) throw e
+        throw forwardError
+      }
+      this.reverseAliases.set(systemCode, forward)
+      return closure
+    }
+  }
+
+  private walkSync(systemCode: SystemCode): Map<string, string> {
     const walk = this.walkOf(systemCode)
     let sawAsync = false
     for (let code = walk.next(); code !== undefined; code = walk.next()) {
@@ -345,7 +398,27 @@ export class WasmEngine implements Engine {
     return walk.closure
   }
 
+  /** The async twin of `resolveClosureSync`, reverse-name fallback included. */
   private async resolveClosureAsync(systemCode: SystemCode): Promise<Map<string, string>> {
+    try {
+      return await this.walkAsync(systemCode)
+    } catch (e) {
+      if (!(e instanceof MapNotFoundError)) throw e
+      const forward = reverseName(systemCode)
+      if (forward === systemCode) throw e
+      let closure: Map<string, string>
+      try {
+        closure = await this.walkAsync(forward)
+      } catch (forwardError) {
+        if (forwardError instanceof MapNotFoundError) throw e
+        throw forwardError
+      }
+      this.reverseAliases.set(systemCode, forward)
+      return closure
+    }
+  }
+
+  private async walkAsync(systemCode: SystemCode): Promise<Map<string, string>> {
     const walk = this.walkOf(systemCode)
     for (let code = walk.next(); code !== undefined; code = walk.next()) {
       let source: string | undefined

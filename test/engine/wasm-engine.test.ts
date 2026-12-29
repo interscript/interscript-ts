@@ -319,7 +319,7 @@ describe("wasm engine — gaps by construction", () => {
     )
   })
 
-  it("the reverse-name load fallback is host-only", () => {
+  it("the reverse-name load fallback resolves like the host", async () => {
     // ruby DSL.parse: x-Latn-Cyrl-y resolves to the reverse of x-Cyrl-Latn-y
     const sources: Sources = {
       "rev-x-Cyrl-Latn-1": 'system "rev-x-Cyrl-Latn-1" {\nstage main { sub "а" "a" }\n}\n',
@@ -327,8 +327,27 @@ describe("wasm engine — gaps by construction", () => {
     const host = new HostEngine([iscBundledStrategy(sources)])
     const wasm = new WasmEngine({ strategies: [iscBundledStrategy(sources)] })
     expect(host.loadMap("rev-x-Latn-Cyrl-1").systemCode).toBe("rev-x-Latn-Cyrl-1")
-    expect(() => wasm.loadMap("rev-x-Latn-Cyrl-1")).toThrow(MapNotFoundError)
+    expect(wasm.loadMap("rev-x-Latn-Cyrl-1").systemCode).toBe("rev-x-Latn-Cyrl-1")
+    expect(wasm.loadedMaps()).toEqual(["rev-x-Cyrl-Latn-1", "rev-x-Latn-Cyrl-1"])
+    // The forward closure loads; the core runs the requested code reversed
+    // (its resolve() fallback) while the forward code stays forward.
     expect(wasm.transliterate("rev-x-Cyrl-Latn-1", "а", "main")).toBe("a")
+    expect(wasm.transliterate("rev-x-Latn-Cyrl-1", "a", "main")).toBe("а")
+    expect(wasm.transliterate("rev-x-Latn-Cyrl-1", "а", "main")).toBe("а")
+    // The runtime-level API sees the same fallback without an explicit load.
+    configure({ strategies: [iscBundledStrategy(sources)], engine: "wasm" })
+    expect(transliterate("rev-x-Latn-Cyrl-1", "a")).toBe("а")
+    // Reverse fixture maps resolve through the -reverse suffix spelling.
+    const wasmRev = new WasmEngine({ strategies: [iscBundledStrategy({ ...wf1, ...rev })] })
+    expect(wasmRev.transliterate("rev:parallel-reverse", "fats", "main")).toBe("phaths")
+    // The async path applies the same fallback.
+    const asyncEngine = new WasmEngine({ strategies: [iscBundledStrategy(sources)] })
+    expect((await asyncEngine.loadMapAsync("rev-x-Latn-Cyrl-1")).systemCode).toBe(
+      "rev-x-Latn-Cyrl-1",
+    )
+    expect(await asyncEngine.transliterateAsync("rev-x-Latn-Cyrl-1", "a", "main")).toBe("а")
+    // Missing under both spellings: MapNotFoundError naming the request.
+    expect(() => wasm.loadMap("rev-y-Latn-Cyrl-9")).toThrow(MapNotFoundError)
   })
 })
 
