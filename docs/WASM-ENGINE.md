@@ -3,12 +3,13 @@
 Status: the **wasm** engine is the default (interscript-ts#168); an
 omitted `engine` (or `"wasm"`) selects it. The **host** engine (the
 TypeScript ISC parser + RegExp executor) is deprecated for
-transliteration (`engine: "host"`, one-time warning) and kept for the two
-jobs the wasm facade does not implement — `reverse()` and ML funcall maps
-through `transliterateAsync` — which the runtime routes to it
-automatically. The API worker (interscript/api#40) and the site run wasm
-first with the same fallback. The host executor's removal needs the core
-to cover those two jobs and a major release.
+transliteration (`engine: "host"`, one-time warning) and kept for ML
+funcall maps through `transliterateAsync` (the wasm build carries no `ml`
+feature). The API worker (interscript/api#40) and the site run wasm first
+with the same fallback. `transliterateEach` is served by the wasm engine
+only (the host executor collapses `any(...)` to its first alternative);
+the host executor's removal needs ML funcall maps covered and a major
+release.
 
 ## What it is
 
@@ -18,7 +19,8 @@ to `wasm32-unknown-unknown` behind the source-string facade this package
 ships as its `interscript/engine-wasm` subpath (that repo's `src/wasm.rs`,
 feature `wasm`, built by its `tools/wasm/build.sh`):
 `new Engine()`, `loadMap(name, source)`, `loadBundle(json)`,
-`transliterate / transliterateLang / transliterateStage`, `runMapTests`,
+`transliterate / transliterateLang / transliterateStage /
+transliterateEach / transliterateReverse`, `runMapTests`,
 `mapDependencies(source)`, `version()`. No fs, no env, no paths: one binary
 runs unchanged in Node, a browser, a worker isolate and workerd.
 
@@ -60,17 +62,21 @@ instance are never re-parsed. `loadMap` / `loadMapAsync` preload.
 | `transliterateAsync` | same, + ML funcalls | same as sync (after async loading) |
 | `loadMap` / `loadMapAsync` | returns `CompiledMap` | returns `EngineMapInfo` (`isCompiledMap` tells them apart) |
 | `detect` / `detectAsync` | loader-driven | same ranking over its own instance |
-| `reverse` | reverses the document | **throws `UnsupportedOperationError`** |
+| `transliterateEach` | throws `UnsupportedOperationError` | `transliterateEach` (Ruby order) |
+| `reverse` | reverses the document | `transliterateReverse` (same reverse-name resolution) |
 | `loadedMaps()` | cache | `mapNames()` |
 
-Gaps, by construction of the wasm facade: no reverse mode (the ruby
-reverse-name load fallback needs one too, so such a map is a
-`MapNotFoundError`); ML funcall maps (rababa / secryst) do not build in
-wasm — `IscLoadError("…: unsupported: funcall \"rababa\" …")` — while the
-host runs them through `transliterateAsync`. Engine errors keep the typed
-hierarchy: `couldn't locate map` → `MapNotFoundError`, `map logic error:`
-→ `MapLogicError` (e.g. a missing stage, same message as the host),
-parse/unsupported/cycle → `IscLoadError`.
+The wasm facade serves reverse mode and the ruby reverse-name load
+fallback (a missing map whose reverse-named sibling is loaded runs that
+sibling reversed — the core's `resolve()`; a real map always wins over an
+already-loaded reverse-name sibling). Remaining gaps: ML funcall maps
+(rababa / secryst) do not run in wasm — `IscLoadError("…: unsupported:
+funcall \"rababa\" …")` — while the host runs them through
+`transliterateAsync`; and `transliterateEach` is wasm-only (the host
+executor has no alternative enumeration). Engine errors keep the typed
+hierarchy: `couldn't locate map` → `MapNotFoundError`, `map logic
+error:` → `MapLogicError` (e.g. a missing stage, same message as the
+host), parse/unsupported/cycle → `IscLoadError`.
 
 ### Booting the module
 

@@ -21,18 +21,18 @@
  * in a memory-capped isolate.
  *
  * Gaps vs the host engine, by construction of the wasm facade:
- *   - `reverse()` throws `UnsupportedOperationError` (the shipped
- *     engine-wasm facade has no reverse entry point; interscript-rs#99
- *     adds one for the next binary) — reverse mode is host-only for now.
- *   - ML funcall maps (rababa / secryst) fail to load in wasm
- *     (`unsupported: …` → `IscLoadError`); the host runs them through
- *     `transliterateAsync`.
+ *   - ML funcall maps (rababa / secryst) fail in wasm (`unsupported: …`
+ *     → `IscLoadError`); the host runs them through `transliterateAsync`.
+ *   - `transliterateEach` exists only here — the host executor collapses
+ *     `any(...)` to its first alternative and has no enumeration
+ *     (it throws `UnsupportedOperationError`).
  *
  * The ruby reverse-name load fallback (`loadMap("x-Latn-Cyrl-y")` serving
  * the reverse of `x-Cyrl-Latn-y`, `DSL.parse` parity) IS served: the
  * adapter loads the forward closure when the requested code has no source
  * and calls the core with the requested (reversed) code — the core's own
  * `resolve()` reverses the loaded forward document (interscript-rs#76).
+ * A real map always wins over an already-loaded reverse-name sibling.
  */
 
 import type { DetectionResult, DetectOptions, SystemCode } from "../types.js"
@@ -42,7 +42,6 @@ import {
   MapLogicError,
   MapNotFoundError,
   SystemConversionError,
-  UnsupportedOperationError,
 } from "../errors.js"
 import { IscLoadError } from "../isc/types.js"
 import { detectCandidates } from "../detector.js"
@@ -200,7 +199,9 @@ export class WasmEngine implements Engine {
   transliterate(systemCode: SystemCode, input: string, stage: string, language?: string): string {
     const core = this.liveCore()
     this.loadMap(systemCode)
-    return this.run(core, systemCode, input, stage, language)
+    return this.run(systemCode, () =>
+      core.transliterateStage(systemCode, stage, input, language ?? null),
+    )
   }
 
   async transliterateAsync(
@@ -210,13 +211,29 @@ export class WasmEngine implements Engine {
     language?: string,
   ): Promise<string> {
     await this.loadMapAsync(systemCode)
-    return this.run(this.liveCore(), systemCode, input, stage, language)
+    return this.run(systemCode, () =>
+      this.liveCore().transliterateStage(systemCode, stage, input, language ?? null),
+    )
   }
 
-  reverse(): never {
-    throw new UnsupportedOperationError(
-      "reverse mode is not available on the wasm engine (the interscript/engine-wasm " +
-        "facade has no reverse); use the host engine",
+  transliterateEach(
+    systemCode: SystemCode,
+    input: string,
+    stage: string,
+    language?: string,
+  ): string[] {
+    const core = this.liveCore()
+    this.loadMap(systemCode)
+    return this.run(systemCode, () =>
+      core.transliterateEach(systemCode, input, stage, language ?? null),
+    )
+  }
+
+  reverse(systemCode: SystemCode, input: string, stage: string, language?: string): string {
+    const core = this.liveCore()
+    this.loadMap(systemCode)
+    return this.run(systemCode, () =>
+      core.transliterateReverse(systemCode, stage, input, language ?? null),
     )
   }
 
@@ -295,15 +312,9 @@ export class WasmEngine implements Engine {
     return core
   }
 
-  private run(
-    core: WasmEngineInstance,
-    systemCode: SystemCode,
-    input: string,
-    stage: string,
-    language: string | undefined,
-  ): string {
+  private run<T>(systemCode: SystemCode, call: () => T): T {
     try {
-      return core.transliterateStage(systemCode, stage, input, language ?? null)
+      return call()
     } catch (e) {
       // The boundary throws the rs `Display` string: typed by prefix. An
       // `Error` here is a runtime failure (a wasm panic, a JS bug) — wrapped

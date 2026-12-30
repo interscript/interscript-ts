@@ -89,8 +89,9 @@ Two engines implement one contract (`Engine`, `src/engine/types.ts`).
 The **wasm** engine is the default: it is byte-identical to the host
 engine on the golden capture and uses about a third of its memory. The
 **host** engine — the TypeScript ISC parser + RegExp executor — is
-deprecated for transliteration (`engine: "host"`) and kept for `reverse()`
-and ML funcall maps, which the runtime routes to it automatically. The
+deprecated for transliteration (`engine: "host"`) and kept for ML funcall
+maps, which the runtime routes to it automatically through
+`transliterateAsync`. The
 **wasm** engine is the
 [interscript-rs](https://github.com/interscript/interscript-rs) core
 compiled to WebAssembly, fed ISC *source* through the same strategies
@@ -146,6 +147,8 @@ Reads stdin if `-i` is omitted; writes stdout if `-o` is omitted.
 | Ruby | TypeScript |
 |------|------------|
 | `Interscript.transliterate(systemCode, string)` | `transliterate(systemCode, input, stage?)` |
+| `Interscript.transliterate_each(systemCode, string)` | `transliterateEach(systemCode, input, stage?)` (wasm engine) |
+| `iscrs reverse` | `reverse(systemCode, input, stage?)` |
 | `Interscript.load(systemCode)` | `loadMap(systemCode)` |
 | `Interscript.detect(input, output)` | `detect(input, output, opts?)` |
 
