@@ -4,6 +4,10 @@
  */
 
 import { describe, it, expect } from "vitest"
+import { createHash } from "node:crypto"
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import {
   ALL_POSSIBLE_HARAQAT,
   BASIC_HARAQAT,
@@ -15,7 +19,9 @@ import {
 import { ArabicEncoder } from "../../src/ml/models/rababa/encoder.js"
 import { cleanArabic, cleanBasic } from "../../src/ml/models/rababa/cleaner.js"
 import { reconcileStrings } from "../../src/ml/models/rababa/reconciler.js"
-import { rababaReverse } from "../../src/stdlib/ml.js"
+import { rababa, rababaReverse } from "../../src/stdlib/ml.js"
+import { HostEngine } from "../../src/engine/host.js"
+import { iscBundledStrategy } from "../../src/isc/loader.js"
 
 describe("Rababa haraqat constants", () => {
   it("has 8 basic haraqat", () => {
@@ -136,5 +142,99 @@ describe("rababaReverse", () => {
   it("leaves non-haraqat text unchanged", () => {
     expect(rababaReverse("hello")).toBe("hello")
     expect(rababaReverse("قطر")).toBe("قطر")
+  })
+})
+
+describe("rababa config: IMF model id (models.yaml registry)", () => {
+  const planeZip = new Uint8Array(readFileSync("test/fixtures/tiny-plane.zip"))
+  const imfZip = new Uint8Array(readFileSync("test/fixtures/tiny-imf-decode.zip"))
+  // "كتب" -> "كُتُبُ" (the plane fixture cycles classes deterministically)
+  const INPUT = "\u0643\u062A\u0628"
+  const OUTPUT = "\u0643\u064F\u062A\u064F\u0628\u064F"
+
+  function localIndex(entries: ReadonlyArray<readonly [string, Uint8Array]>): {
+    dir: string
+    index: string
+    cache: string
+  } {
+    const dir = mkdtempSync(join(tmpdir(), "rababa-model-id-"))
+    const models: string[] = []
+    for (const [id, bytes] of entries) {
+      const filename = `${id}.zip`
+      const file = join(dir, filename)
+      writeFileSync(file, bytes)
+      const sha = createHash("sha256").update(bytes).digest("hex")
+      models.push(
+        `  ${id}:\n    filename: ${filename}\n    url: file://${file}\n    sha256: ${sha}\n`,
+      )
+    }
+    const index = join(dir, "models.yaml")
+    writeFileSync(index, `version: 1\nmodels:\n${models.join("")}`)
+    return { dir, index, cache: join(dir, "cache") }
+  }
+
+  async function withIndex<T>(
+    entries: ReadonlyArray<readonly [string, Uint8Array]>,
+    run: () => Promise<T>,
+  ): Promise<T> {
+    const { dir, index, cache } = localIndex(entries)
+    const savedIndex = process.env["INTERSCRIPT_ML_INDEX"]
+    const savedCache = process.env["INTERSCRIPT_ML_CACHE"]
+    process.env["INTERSCRIPT_ML_INDEX"] = index
+    process.env["INTERSCRIPT_ML_CACHE"] = cache
+    try {
+      return await run()
+    } finally {
+      if (savedIndex === undefined) delete process.env["INTERSCRIPT_ML_INDEX"]
+      else process.env["INTERSCRIPT_ML_INDEX"] = savedIndex
+      if (savedCache === undefined) delete process.env["INTERSCRIPT_ML_CACHE"]
+      else process.env["INTERSCRIPT_ML_CACHE"] = savedCache
+      rmSync(dir, { recursive: true, force: true })
+    }
+  }
+
+  it("runs a plane artifact named by a model id through the plane runtime", async () => {
+    await withIndex([["tiny-plane-1.0", planeZip]], async () => {
+      expect(await rababa(INPUT, { config: "tiny-plane-1.0" })).toBe(OUTPUT)
+      // second call reuses the cached runner
+      expect(await rababa(INPUT, { config: "tiny-plane-1.0" })).toBe(OUTPUT)
+    })
+  })
+
+  it("runs an IMF v1 artifact named by a model id through the IMF runtime", async () => {
+    await withIndex([["tiny-imf-decode-1.0", imfZip]], async () => {
+      // the fixture's greedy loop emits the byte 'A' then EOS
+      expect(await rababa(INPUT, { config: "tiny-imf-decode-1.0" })).toBe("A")
+    })
+  })
+
+  it("rejects unknown shaped ids through the registry", async () => {
+    await withIndex([["tiny-plane-1.0", planeZip]], async () => {
+      await expect(rababa(INPUT, { config: "ara-vocalized-nope" })).rejects.toThrow(
+        /unknown model id/,
+      )
+    })
+  })
+
+  it("keeps the legacy error for unshaped keys and never fetches a URL key", async () => {
+    await withIndex([], async () => {
+      await expect(rababa(INPUT, { config: "999" })).rejects.toThrow(
+        /No rababa config registered under '999'/,
+      )
+      await expect(rababa(INPUT, { config: "https://example.invalid/model.onnx" })).rejects.toThrow(
+        /No rababa config registered under/,
+      )
+    })
+  })
+
+  it("runs a map's rababa funcall with a model-id config through the host engine", async () => {
+    const sources = {
+      "rev:rababa-imf":
+        'system "rev:rababa-imf" {\nstage main {\n  rababa config: "tiny-plane-1.0"\n}\n}',
+    }
+    await withIndex([["tiny-plane-1.0", planeZip]], async () => {
+      const host = new HostEngine([iscBundledStrategy(sources)])
+      expect(await host.transliterateAsync("rev:rababa-imf", INPUT, "main")).toBe(OUTPUT)
+    })
   })
 })
