@@ -12,9 +12,8 @@
  * and select the engine: the interscript-rs core compiled to WebAssembly
  * (the default; see docs/WASM-ENGINE.md) or the deprecated host TypeScript
  * executor (`engine: "host"`). The runtime below holds no engine logic —
- * it applies the default stage, keeps the host executor for the two jobs
- * the wasm facade cannot do yet (`reverse()` and ML funcall maps through
- * `transliterateAsync`), and delegates.
+ * it applies the default stage, keeps the host executor for ML funcall
+ * maps through `transliterateAsync`, and delegates.
  */
 
 import type { DetectionResult, DetectOptions, SystemCode } from "./types.js"
@@ -110,9 +109,9 @@ export interface InterscriptConfig {
    * `wasmEngine(...)` instance to configure it further (pre-packed
    * bundles, a platform-initialised module, ...). `"host"` selects the
    * legacy TypeScript parser + RegExp executor — deprecated for
-   * transliteration (interscript-ts#168) and kept for `reverse()` and ML
-   * funcall maps, which the wasm facade does not implement; the runtime
-   * routes those two jobs to the host executor automatically.
+   * transliteration (interscript-ts#168) and kept for ML funcall maps,
+   * which the wasm build does not carry; the runtime routes those to the
+   * host executor automatically.
    */
   readonly engine?: Engine | "host" | "wasm"
 }
@@ -127,8 +126,8 @@ function warnHostDeprecated(): void {
   console.warn(
     '[interscript] engine: "host" selects the deprecated TypeScript executor ' +
       "(interscript-ts#168). The wasm engine is the default — omit `engine` — and is " +
-      "byte-identical on the golden capture. The host executor is kept for reverse() " +
-      "and ML funcall maps, which the runtime routes to it automatically.",
+      "byte-identical on the golden capture. The host executor is kept for ML funcall " +
+      "maps, which the runtime routes to it automatically.",
   )
 }
 
@@ -153,7 +152,7 @@ class InterscriptRuntime {
   private readonly _engine: Engine
   private readonly _strategies: LoadStrategy[]
   private readonly defaultStage: string
-  /** Lazily created for `reverse()` and ML funcall maps when the wasm engine is selected. */
+  /** Lazily created for ML funcall maps when the wasm engine is selected. */
   private _host?: HostEngine
 
   constructor(config: InterscriptConfig = {}) {
@@ -238,17 +237,28 @@ class InterscriptRuntime {
   }
 
   /**
+   * Every possible result of `transliterate` (`Interscript.transliterate_each`
+   * parity): the to-side `any(...)` alternatives enumerated as Ruby's
+   * cartesian product — the first choice varies slowest. Wasm engine only;
+   * the host executor throws `UnsupportedOperationError`.
+   */
+  transliterateEach(
+    systemCode: SystemCode,
+    input: string,
+    stage?: string,
+    language?: string,
+  ): string[] {
+    return this._engine.transliterateEach(systemCode, input, stage ?? this.defaultStage, language)
+  }
+
+  /**
    * Reverse-mode transliteration — the `iscrs reverse` analog: load the
    * map, reverse the document (mirroring rs `reverse_document`, which
    * recursively reverses embedded dependency documents — here the whole
    * dependency closure is reversed and served to execution), then run one
-   * stage of the reversed document. Host engine only.
+   * stage of the reversed document. Both engines serve it.
    */
   reverse(systemCode: SystemCode, input: string, stage?: string, language?: string): string {
-    // The wasm facade has no reverse; the host executor serves it (interscript-ts#168).
-    if (this._engine instanceof WasmEngine) {
-      return this.host().reverse(systemCode, input, stage ?? this.defaultStage, language)
-    }
     return this._engine.reverse(systemCode, input, stage ?? this.defaultStage, language)
   }
 
@@ -319,6 +329,20 @@ export function transliterateAsync(
   language?: string,
 ): Promise<string> {
   return runtime().transliterateAsync(systemCode, input, stage, language)
+}
+
+/**
+ * Public API — mirrors Interscript.transliterate_each: every possible
+ * result of `transliterate`, enumerated as Ruby's cartesian product of the
+ * to-side `any(...)` alternatives (first choice varies slowest).
+ */
+export function transliterateEach(
+  systemCode: SystemCode,
+  input: string,
+  stage?: string,
+  language?: string,
+): string[] {
+  return runtime().transliterateEach(systemCode, input, stage, language)
 }
 
 /**

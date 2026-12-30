@@ -17,6 +17,7 @@ import {
   InterscriptError,
   MapNotFoundError,
   SystemConversionError,
+  UnsupportedOperationError,
 } from "../errors.js"
 import { detectInMaps, detectInMapsAsync } from "../detector.js"
 import { reverseMap, reverseName } from "../reverse.js"
@@ -190,6 +191,23 @@ export class HostEngine implements Engine {
         { cause: e },
       )
     }
+  }
+
+  /**
+   * Not implemented on the host executor: it collapses `any(...)` to its
+   * first alternative (`compileToLiteral`) and has no alternative
+   * enumeration. The wasm engine implements `Interscript.transliterate_each`.
+   */
+  transliterateEach(
+    _systemCode: SystemCode,
+    _input: string,
+    _stage: string,
+    _language?: string,
+  ): never {
+    throw new UnsupportedOperationError(
+      "transliterateEach is not available on the host engine (the TypeScript executor " +
+        "has no any() alternative enumeration); use the wasm engine",
+    )
   }
 
   /**

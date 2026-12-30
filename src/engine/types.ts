@@ -95,13 +95,29 @@ export interface Engine {
     language?: string,
   ): Promise<string>
 
+  /**
+   * Every result of the to-side `any(...)` alternatives
+   * (`Interscript.transliterate_each` parity), enumerated as Ruby's
+   * cartesian product — the first choice varies slowest. Wasm engine
+   * only: the host executor has no alternative enumeration and throws
+   * `UnsupportedOperationError`.
+   */
+  transliterateEach(
+    systemCode: SystemCode,
+    input: string,
+    stage: string,
+    language?: string,
+  ): string[]
+
   /** Maps currently loaded in the engine. */
   loadedMaps(): readonly SystemCode[]
 
   /**
-   * Reverse-mode transliteration (`iscrs reverse`). Host engine only —
-   * the wasm facade has no reverse; a wasm engine throws
-   * `UnsupportedOperationError`.
+   * Reverse-mode transliteration (`iscrs reverse`): run one named stage
+   * of the document reversed (dependency documents reverse with it).
+   * Both engines implement it; the wasm engine resolves the request like
+   * `transliterate` (loaded document, else the loaded reversed-name
+   * sibling).
    */
   reverse(systemCode: SystemCode, input: string, stage: string, language?: string): string
 

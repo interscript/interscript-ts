@@ -20,6 +20,7 @@ import {
   loadMapAsync,
   detect,
   reverse,
+  transliterateEach,
   wasmEngine,
   WasmEngine,
   isCompiledMap,
@@ -301,22 +302,128 @@ describe("wasm engine — async source strategies", () => {
   })
 })
 
-describe("wasm engine — gaps by construction", () => {
-  it("reverse mode: the wasm engine throws, the runtime routes it to the host", () => {
+describe("wasm engine — reverse, each and reverse-name resolution", () => {
+  it("reverse mode: the wasm engine reverses like the host; the runtime uses it", () => {
     const sources: Sources = { ...wf1, ...rev }
     const host = new HostEngine([iscBundledStrategy(sources)])
     const wasm = new WasmEngine({ strategies: [iscBundledStrategy(sources)] })
     expect(host.reverse("rev:dep-main", "pem", "main")).toBe("mem")
-    expect(() => wasm.reverse("rev:dep-main", "pem", "main")).toThrow(UnsupportedOperationError)
+    expect(wasm.reverse("rev:dep-main", "pem", "main")).toBe("mem")
+    // Every reverse fixture agrees byte-for-byte with the host executor.
+    for (const [code, input] of [
+      ["rev:parallel", "fats"],
+      ["rev:sequence", "Q"],
+      ["rev:case", "abc"],
+      ["rev:boundary", "r y"],
+      ["rev:capture", "Xbc"],
+      ["rev:funcall", "a-b-c"],
+      ["rev:dep-main", "men"],
+      ["rev:dep-main", "pem"],
+    ] as const) {
+      expect(wasm.reverse(code, input, "main"), `${code}: ${input}`).toBe(
+        host.reverse(code, input, "main"),
+      )
+    }
     configure({ strategies: [iscBundledStrategy(sources)] })
+    expect(engine().kind).toBe("wasm")
     expect(reverse("rev:dep-main", "pem")).toBe("mem")
     configure({ strategies: [iscBundledStrategy(sources)], engine: wasm })
-    // The runtime routes reverse() to the host executor automatically.
     expect(reverse("rev:dep-main", "pem")).toBe("mem")
     // the forward direction is unaffected
     expect(transliterate("rev:dep-main", "pem")).toBe(
       host.transliterate("rev:dep-main", "pem", "main"),
     )
+  })
+
+  it("reverse matches the host byte-for-byte on real corpus maps", () => {
+    const corpus = corpusSources()
+    if (!corpus) return
+    const host = new HostEngine([iscBundledStrategy(corpus)])
+    const wasm = new WasmEngine({ strategies: [iscBundledStrategy(corpus)] })
+    // reverse.test.ts ground truth (ruby origin/main)
+    expect(wasm.reverse("alalc-bul-Cyrl-Latn-1997", "Kirillicata", "main")).toBe("Кириллиcата")
+    expect(host.reverse("alalc-bul-Cyrl-Latn-1997", "Kirillicata", "main")).toBe("Кириллиcата")
+    // the rs reverse golden capture (isc-reverse.jsonl) rows
+    for (const [code, input, expected] of [
+      ["alalc-bul-Cyrl-Latn-1997", "zapad", "запад"],
+      ["iso-rus-Cyrl-Latn-9-2026", "a", "а"],
+      ["alalc-ara-Arab-Latn-1997", "dalw", "دأَلوأ"],
+      ["un-mar-Deva-Latn-2016", "kă", "क̆"],
+    ] as const) {
+      expect(wasm.reverse(code, input, "main"), `${code}: ${input}`).toBe(expected)
+      expect(host.reverse(code, input, "main"), `${code}: ${input}`).toBe(expected)
+    }
+  }, 120_000)
+
+  it("transliterateEach enumerates to-side any() alternatives in Ruby order", () => {
+    // The interscript-ruby spec shape (three sequential rules, four
+    // alternatives each): 64 results, the first choice varying slowest.
+    const sources: Sources = {
+      "t-each-seq":
+        'system "t-each-seq" {\nstage main {\n  sub "X" any(["a", "b", "c", "d"])\n  sub "Y" any(["d", "e", "f", "g"])\n  sub "Z" any(["g", "h", "i", "j"])\n}\n}\n',
+      "t-each-twice": 'system "t-each-twice" {\nstage main {\n  sub "X" any(["a", "b"])\n}\n}\n',
+      "t-each-par":
+        'system "t-each-par" {\nstage main {\n  parallel {\n    sub "X" any(["a", "b"])\n    sub "Y" any(["c", "d"])\n  }\n}\n}\n',
+      "t-each-none": 'system "t-each-none" {\nstage main {\n  sub "X" "a"\n  sub "Y" "b"\n}\n}\n',
+    }
+    const wasm = new WasmEngine({ strategies: [iscBundledStrategy(sources)] })
+    const all = wasm.transliterateEach("t-each-seq", "XYZ", "main")
+    expect(all).toHaveLength(64)
+    expect(all.slice(0, 5)).toEqual(["adg", "adh", "adi", "adj", "aeg"])
+    expect(all[63]).toBe("dgj")
+    expect(new Set(all).size).toBe(64)
+    // the first alternative (index 0) is the plain transliteration
+    expect(all[0]).toBe(wasm.transliterate("t-each-seq", "XYZ", "main"))
+    // a rule matching twice in a pass keeps one choice
+    expect(wasm.transliterateEach("t-each-twice", "XX", "main")).toEqual(["aa", "bb"])
+    expect(wasm.transliterateEach("t-each-twice", "X-X", "main")).toEqual(["a-a", "b-b"])
+    // a parallel group's alternatives join the product (matched or not)
+    expect(wasm.transliterateEach("t-each-par", "XY", "main")).toEqual(["ac", "ad", "bc", "bd"])
+    expect(wasm.transliterateEach("t-each-par", "X", "main")).toEqual(["a", "a", "b", "b"])
+    expect(wasm.transliterateEach("t-each-none", "XY", "main")).toEqual(["ab"])
+    // the public runtime API, default engine (wasm)
+    configure({ strategies: [iscBundledStrategy(sources)] })
+    expect(transliterateEach("t-each-seq", "XYZ")[0]).toBe("adg")
+    // stage defaults to the runtime's defaultStage
+    configure({ strategies: [iscBundledStrategy(sources)], defaultStage: "nope" })
+    expect(() => transliterateEach("t-each-seq", "XYZ")).toThrow(MapLogicError)
+  })
+
+  it("transliterateEach enumerates a real corpus map's to-side any() alternatives", () => {
+    const corpus = corpusSources()
+    if (!corpus) return
+    const wasm = new WasmEngine({ strategies: [iscBundledStrategy(corpus)] })
+    // var-mon: `sub { from "ᠴ"; to any("çc") }` and `to any("ƶz")` sit in
+    // one parallel block — both rules' alternatives join the product.
+    expect(wasm.transliterate("var-mon-Mong-Latn-1930", "ᠴ", "main")).toBe("ç")
+    expect(wasm.transliterateEach("var-mon-Mong-Latn-1930", "ᠴ", "main")).toEqual([
+      "ç",
+      "ç",
+      "c",
+      "c",
+    ])
+    // odni-ara: a sequential rule `from "\u0621"; to any(["’", ""])`
+    expect(wasm.transliterate("odni-ara-Arab-Latn-2015", "\u0621", "main")).toBe("’")
+    expect(wasm.transliterateEach("odni-ara-Arab-Latn-2015", "\u0621", "main")).toEqual(["’", ""])
+  })
+
+  it("transliterateEach serves the reverse-name load fallback (rs engine parity)", () => {
+    const sources: Sources = {
+      "rev-each-Cyrl-Latn-1":
+        'system "rev-each-Cyrl-Latn-1" {\nstage main { sub "X" any(["a", "b"]) }\n}\n',
+    }
+    const wasm = new WasmEngine({ strategies: [iscBundledStrategy(sources)] })
+    expect(wasm.transliterateEach("rev-each-Cyrl-Latn-1", "X", "main")).toEqual(["a", "b"])
+    // Reversed, the to-side any() is gone: the enumeration is one result.
+    expect(wasm.transliterateEach("rev-each-Latn-Cyrl-1", "a", "main")).toEqual(["X"])
+    expect(wasm.loadedMaps()).toEqual(["rev-each-Cyrl-Latn-1", "rev-each-Latn-Cyrl-1"])
+  })
+
+  it("transliterateEach is wasm-only: the host executor refuses", () => {
+    const host = new HostEngine([iscBundledStrategy(wf1)])
+    expect(() => host.transliterateEach(DEP, "ะทก", "main")).toThrow(UnsupportedOperationError)
+    configure({ strategies: [iscBundledStrategy(wf1)], engine: "host" })
+    expect(() => transliterateEach(DEP, "ะทก")).toThrow(UnsupportedOperationError)
   })
 
   it("the reverse-name load fallback resolves like the host", async () => {
