@@ -124,6 +124,29 @@ linear memory per byte of the largest map source; never load the whole
 corpus into one instance in a 128 MB isolate) are in
 [docs/WASM-ENGINE.md](docs/WASM-ENGINE.md).
 
+## Map-level ML: `rababa config:` capability matrix
+
+`rababa config: "<key>"` resolves `<key>` in two steps
+(interscript-models `SPEC.md` §6):
+
+1. a registered legacy config (`"200"`, the `rababa-configs` default)
+   runs the Rababa CBHG ONNX export unchanged;
+2. otherwise a key shaped like an IMF model id (`-`-separated,
+   `[A-Za-z0-9._-]`) resolves through the `models.yaml` index
+   (`INTERSCRIPT_ML_INDEX` / `INTERSCRIPT_ML_CACHE`, verified cache hit
+   or sha256-verified download — never a bare URL) and runs the
+   artifact's runtime: `kind: plane` zips through the plane K-pass
+   model, IMF v1 zips through the IMF v1 greedy decode.
+
+Unshaped keys keep the legacy ``No rababa config registered under '…'``
+error without touching the index. `rababa_reverse` (harakat stripping)
+is deterministic and needs no model.
+
+| path | `rababa config: "200"` | `rababa config: "<model-id>"` | `rababa_reverse` |
+|---|---|---|---|
+| wasm engine (`engine: "wasm"`, the default) | map loads; running refuses with `IscLoadError` (the wasm module has no `ml` feature) | same `Unsupported` refusal | runs |
+| host engine (`engine: "host"`, and the automatic `transliterateAsync` fallback for ML funcall maps) | yes — CBHG ONNX through `onnxruntime-node` / `onnxruntime-web` | yes — plane or IMF v1 through the `imf` registry (`onnxruntime-node` in Node, `onnxruntime-web` in browsers) | yes |
+
 ## CLI
 
 ```bash
