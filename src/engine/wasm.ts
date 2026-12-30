@@ -85,6 +85,13 @@ export interface WasmEngineOptions {
    * self-contained bundle per isolate, no per-request loading.
    */
   readonly bundles?: readonly string[]
+  /**
+   * Precompiled bundles — `iscrs bundle --compiled` documents
+   * (`interscript-isc-compiled-bundle` v1) — loaded at boot like
+   * `bundles`, but deserialized straight into built documents: no ISC
+   * parse and no grammar compile in wasm (interscript-rs#87).
+   */
+  readonly compiledBundles?: readonly string[]
 }
 
 const BUNDLE_FORMAT = "interscript-isc-bundle"
@@ -121,6 +128,7 @@ export class WasmEngine implements Engine {
   private readonly moduleOption: WasmEngineModule | undefined
   private readonly loadModuleOption: (() => Promise<WasmEngineModule>) | undefined
   private readonly bundles: readonly string[]
+  private readonly compiledBundles: readonly string[]
   /** Requested reverse-name code -> loaded forward code (`DSL.parse` fallback). */
   private readonly reverseAliases = new Map<SystemCode, SystemCode>()
   private core: WasmEngineInstance | undefined
@@ -134,6 +142,7 @@ export class WasmEngine implements Engine {
     this.moduleOption = opts.module
     this.loadModuleOption = opts.loadModule
     this.bundles = opts.bundles ?? []
+    this.compiledBundles = opts.compiledBundles ?? []
   }
 
   /** The crate version behind the engine (`version()` of the binary). */
@@ -181,6 +190,18 @@ export class WasmEngine implements Engine {
       this.commit(core, systemCode, await this.resolveClosureAsync(core, systemCode))
     }
     return this.info(core, systemCode)
+  }
+
+  /**
+   * Load a precompiled bundle (`iscrs bundle --compiled` output,
+   * `interscript-isc-compiled-bundle` v1) into the engine, booting it on
+   * first use. Maps deserialize straight into built documents — no ISC
+   * parse in wasm. Per-map tolerant: a map that fails to build, or a
+   * malformed document, throws its typed error.
+   */
+  preloadCompiled(json: string): void {
+    const core = this.liveCore()
+    this.commitCompiledBundle(core, json, "(compiled bundle)")
   }
 
   /** Maps in the instance, dependencies included. */
@@ -309,6 +330,8 @@ export class WasmEngine implements Engine {
     const core = new mod.Engine()
     this.core = core
     for (const json of this.bundles) this.commitBundle(core, json, "(bundle)")
+    for (const json of this.compiledBundles)
+      this.commitCompiledBundle(core, json, "(compiled bundle)")
     return core
   }
 
@@ -508,7 +531,26 @@ export class WasmEngine implements Engine {
   }
 
   private commitBundle(core: WasmEngineInstance, json: string, root: SystemCode): void {
-    const report = core.loadBundle(json)
+    this.checkBundleReport(core.loadBundle(json), root)
+  }
+
+  private commitCompiledBundle(core: WasmEngineInstance, json: string, root: SystemCode): void {
+    let report: ReturnType<WasmEngineInstance["loadCompiledBundle"]>
+    try {
+      report = core.loadCompiledBundle(json)
+    } catch (e) {
+      // The boundary throws the rs `Display` string (`map logic error:
+      // invalid compiled bundle: …` for a malformed document): typed by
+      // prefix, like every other engine error.
+      throw engineError(messageOf(e), root)
+    }
+    this.checkBundleReport(report, root)
+  }
+
+  private checkBundleReport(
+    report: ReturnType<WasmEngineInstance["loadBundle"]>,
+    root: SystemCode,
+  ): void {
     if (report.ok) return
     // Per-map tolerant on the rs side, loud here: the host's loader throws
     // on a map that does not build. Prefer the failure of the map that was

@@ -9,6 +9,7 @@
  */
 
 import { describe, it, expect, afterEach } from "vitest"
+import { readFileSync } from "node:fs"
 import { join } from "path"
 import {
   configure,
@@ -43,6 +44,10 @@ const rev = fixtureSources(REVERSE)
 const LANGS = "wf1-langs:rus-Cyrl:Latn:2026"
 const DEP = "wf1-dep:tha-Thai:Latn:2026"
 const LIB = "wf1-lib:tha-Thai:Latn:2026"
+const SAME = "wf1-same:rus-Cyrl:Latn:2026"
+// `iscrs bundle --compiled` of the wf1 fixtures (interscript-rs 0.4.8):
+// the same four maps as the source bundle below, as precompiled documents.
+const COMPILED = join(__dirname, "..", "fixtures", "wf1-compiled.json")
 
 afterEach(() => {
   reset()
@@ -199,6 +204,34 @@ describe("wasm engine — loading", () => {
     })
     const wasm = new WasmEngine({ bundles: [bundle] })
     expect(() => wasm.transliterate("rev:broken", "x", "main")).toThrow(IscLoadError)
+  })
+
+  it("precompiled bundles load at boot, before any strategy is consulted", () => {
+    const compiled = readFileSync(COMPILED, "utf8")
+    const wasm = new WasmEngine({ compiledBundles: [compiled] })
+    expect(wasm.loadedMaps()).toEqual([])
+    expect(wasm.transliterate(DEP, "ะทก", "main")).toBe("othk")
+    expect(wasm.loadedMaps()).toEqual([DEP, LANGS, LIB, SAME])
+    // no strategies: anything outside the compiled bundle is a miss
+    expect(() => wasm.transliterate("rev:capture", "abcd", "main")).toThrow(MapNotFoundError)
+  })
+
+  it("preloadCompiled loads a compiled bundle into the engine", () => {
+    const wasm = new WasmEngine()
+    wasm.preloadCompiled(readFileSync(COMPILED, "utf8"))
+    expect(wasm.loadedMaps()).toEqual([DEP, LANGS, LIB, SAME])
+    expect(wasm.transliterate(LANGS, "қҫж", "main")).toBe("ķşж")
+    expect(wasm.transliterate(DEP, "ะทก", "main")).toBe("othk")
+  })
+
+  it("a malformed compiled bundle throws its typed error", () => {
+    const wasm = new WasmEngine()
+    expect(() => wasm.preloadCompiled("not json")).toThrow(MapLogicError)
+    expect(() =>
+      wasm.preloadCompiled(
+        JSON.stringify({ format: "interscript-isc-compiled-bundle", version: 2, maps: {} }),
+      ),
+    ).toThrow(MapLogicError)
   })
 })
 

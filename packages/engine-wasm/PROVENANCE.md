@@ -25,23 +25,23 @@ its `package.json`), then re-record the table below.
 | | |
 | --- | --- |
 | source repository | https://github.com/interscript/interscript-rs |
-| source commit | `a679978784c11e3598c2a246405bf1d3b86d03b0` (`v0.4.7`, `release: bump to 0.4.7`) |
-| crate version (`version()` from the binary) | `0.4.7` |
-| build command | `tools/wasm/build.sh <out> 0.4.7` (wasm-pack `build --target web --out-name engine --release --no-default-features --features wasm,capi`, `wasm-opt -Oz`) |
+| source commit | `eb109634c2e15944f146a9f122d2f3198e5dff6c` (`v0.4.8`, `release: bump to 0.4.8 (#104)`) |
+| crate version (`version()` from the binary) | `0.4.8` |
+| build command | `tools/wasm/build.sh <out> 0.4.8` (wasm-pack `build --target web --out-name engine --release --no-default-features --features wasm,capi`, `wasm-opt -Oz`) |
 | rustc | 1.98.0 (88d9e12ae 2026-08-18; rustup toolchain 1.98.0) |
 | wasm-pack | 0.15.2 |
-| wasm-bindgen | 0.2.130 |
+| wasm-bindgen | 0.2.131 |
 | built | 2026-12-30, macOS aarch64 host |
 | vendored | 2026-12-30 (in-package) |
 
 ## Files (sha256)
 
 ```
-    38415  e6d4252e4b3c937e9a1ed463bec1d988c727a9c7ea573c57ae23a7fb7ff9b20a  engine.js
-  2586385  034970ecf1a51bdf3d42dd10498d645d48e476999c92508ad5850b72e236c315  engine_bg.wasm
-    15898  1b3d3ef81d2afb56e5cf29cc992be27481690948cb0fba82cf7d6f03037d9b83  engine.d.ts
-     8230  e2aabdffa1a2ae93979007f327f4a6ba4b0f656539396380500a090b123a8527  engine_bg.wasm.d.ts
-    27792  6f1fbf7d163fa3bed98cbafa0f56c23136959338d5187c110942c849a8288e92  README.md
+    40211  183225c093301111829d2f194637432d613e9edd10f81fc9dbe99bc6a3a2fc95  engine.js
+  2669441  41a47e6df0205c9e7f2af84fd7f950a8c2a7523c4a6b07e90d2f0198d19bd24d  engine_bg.wasm
+    16713  1c726a7638cc392e648f886eeb9d2ddd12e31fa3cf597dcb7735dfab6ed1361d  engine.d.ts
+     8504  20883ea8ad62235eb0a0994a00d196c78b88baca01df27273abe5a1edee17719  engine_bg.wasm.d.ts
+    28997  b4878ecab4e2cfa3638cdd552e04859aed6e163fed9baaa390d3df6c96df4c5e  README.md
     1519  2c5a38410dd8fc6aa755964e87362076949fff583d977bf1cabffd8243df3594  LICENSE
 ```
 
@@ -51,8 +51,8 @@ in the rs build prints the same rows for the first four files).
 `engine.js`, `engine_bg.wasm`, `engine.d.ts`, `engine_bg.wasm.d.ts` and
 `LICENSE` are the copies `prepare-pkg.mjs` places alongside the payload —
 byte-identical to the rs build, unedited. `README.md` is the rs README
-(26 327 B,
-`6f851f79b30526fe1347c3cf7bab80422db8eb905f7e35a90c2d0556defa4ae1`
+(27 531 B,
+`a56077a50a2b4701a9a5e4b925df19b5565d636c3a84b3211ea42e8080c68524`
 as vendored) with only its packaging sections rewritten for this layout:
 the title, the in-package intro paragraph, the import specifier, the Node
 boot snippet, the size budget's rows and the "building and shipping"
@@ -63,14 +63,14 @@ section — the engine documentation in between is the crate's, unchanged.
 
 `prepare-pkg.mjs` writes a `package.json` for the standalone-package
 layout (979 B, sha256
-`853c6f39bb55c6d2256066b36dcdb52d138eee3f232699f20dd8d0c3fd62ace9` as
+`7dd5009bf4696134010910a96fbe9944491e4122e43c404d264ceaf8006a8fce` as
 vendored). It is **not** kept in this directory — a nested manifest would
 shadow the subpath — so its fields are recorded here instead:
 
 | field | value |
 | --- | --- |
 | `name` | `@interscript/engine-wasm` |
-| `version` | `0.4.7` (the crate version; `version()` from the binary) |
+| `version` | `0.4.8` (the crate version; `version()` from the binary) |
 | `description` | Interscript ISC map engine compiled to WebAssembly — the interscript-rs runtime, source-string API (no fs, no env, no paths) |
 | `license` | `BSD-3-Clause` |
 | `type` | `module` |
@@ -108,12 +108,12 @@ the tree is built).
 ## Footprint
 
 The payload travels in the `interscript` tarball. Measured with
-`npm pack --dry-run` (npm 11.9.0, 2026-12-03) on the same built tree:
+`npm pack --dry-run` (npm 11.21.3, 2026-12-30) on the same built tree:
 
 | `interscript` tarball | packed | unpacked | files |
 | --- | ---: | ---: | ---: |
 | before (engine a `file:` link, not shipped) | 201.1 kB | 780.2 kB | 256 |
-| after (engine inside the package) | 1 172 313 B | 3 384 509 B | 263 |
+| after (engine inside the package) | 1 241 076 B | 3 580 434 B | 263 |
 
 (after = this tree as measured; this record ships in the tarball, so
 editing it moves the packed figure by a byte or two.)
@@ -138,8 +138,8 @@ default host engine never imports the glue.
 
 | artifact | raw | gzip |
 | --- | ---: | ---: |
-| `engine_bg.wasm` | 2 586 385 B | 956 896 B |
-| `engine.js` | 38 415 B | 6 362 B |
+| `engine_bg.wasm` | 2 669 441 B | 987 389 B |
+| `engine.js` | 40 211 B | 6 654 B |
 
 The binding constraint is wasm linear memory (never shrinks; ~150–250 B
 per byte of the largest map source parsed in the instance) — see

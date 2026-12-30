@@ -44,6 +44,24 @@ export class Engine {
         return LoadReport.__wrap(ret[0]);
     }
     /**
+     * Load a PRECOMPILED bundle (`iscrs bundle --compiled` output, or
+     * any `{"format":"interscript-isc-compiled-bundle","version":1,
+     * "maps":{...}}` document): maps deserialize straight into built
+     * documents — no ISC parse, no grammar compile. Same dependency-first,
+     * per-map tolerant report as `loadBundle`.
+     * @param {string} json
+     * @returns {LoadReport}
+     */
+    loadCompiledBundle(json) {
+        const ptr0 = passStringToWasm0(json, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.engine_loadCompiledBundle(this.__wbg_ptr, ptr0, len0);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return LoadReport.__wrap(ret[0]);
+    }
+    /**
      * Load one map source under `name` (the address transliteration
      * uses). Its dependencies must already be loaded — the error names
      * every one that is not. Loading an existing name replaces it.
@@ -604,6 +622,21 @@ export function loadBundle(json) {
 }
 
 /**
+ * `Engine::loadCompiledBundle` on the process-wide default engine.
+ * @param {string} json
+ * @returns {LoadReport}
+ */
+export function loadCompiledBundle(json) {
+    const ptr0 = passStringToWasm0(json, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+    const len0 = WASM_VECTOR_LEN;
+    const ret = wasm.loadCompiledBundle(ptr0, len0);
+    if (ret[2]) {
+        throw takeFromExternrefTable0(ret[1]);
+    }
+    return LoadReport.__wrap(ret[0]);
+}
+
+/**
  * `Engine::loadMap` on the process-wide default engine.
  * @param {string} name
  * @param {string} source
@@ -818,7 +851,7 @@ export function version() {
 function __wbg_get_imports() {
     const import0 = {
         __proto__: null,
-        __wbg___wbindgen_throw_4c88d8bf264fd984: function(arg0, arg1) {
+        __wbg___wbindgen_throw_a69a1cfc42edeaa0: function(arg0, arg1) {
             throw new Error(getStringFromWasm0(arg0, arg1));
         },
         __wbg_error_757e9472f8410341: function(arg0, arg1) {
@@ -911,6 +944,22 @@ function getDataViewMemory0() {
 
 function getStringFromWasm0(ptr, len) {
     ptr = ptr >>> 0;
+    if (len <= 12) {
+        const mem = getUint8ArrayMemory0();
+        const end = ptr + len;
+        let str = '';
+        let i = ptr;
+        for (; i + 4 <= end; i += 4) {
+            const a = mem[i], b = mem[i + 1], c = mem[i + 2], d = mem[i + 3];
+            if ((a | b | c | d) > 0x7F) break;
+            str += String.fromCharCode(a, b, c, d);
+        }
+        for (; i < end; i++) {
+            if (mem[i] > 0x7F) break;
+            str += String.fromCharCode(mem[i]);
+        }
+        if (i === end) return str;
+    }
     return decodeText(getUint8ArrayMemory0().subarray(ptr, ptr + len));
 }
 
@@ -928,6 +977,7 @@ function handleError(f, args) {
     } catch (e) {
         const idx = addToExternrefTable0(e);
         wasm.__wbindgen_exn_store(idx);
+        return null;
     }
 }
 
