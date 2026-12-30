@@ -19,6 +19,7 @@ to `wasm32-unknown-unknown` behind the source-string facade this package
 ships as its `interscript/engine-wasm` subpath (that repo's `src/wasm.rs`,
 feature `wasm`, built by its `tools/wasm/build.sh`):
 `new Engine()`, `loadMap(name, source)`, `loadBundle(json)`,
+`loadCompiledBundle(json)`,
 `transliterate / transliterateLang / transliterateStage /
 transliterateEach / transliterateReverse`, `runMapTests`,
 `mapDependencies(source)`, `version()`. No fs, no env, no paths: one binary
@@ -47,6 +48,12 @@ await transliterateAsync("iso-rus-Cyrl-Latn-9-2026", "Кириллица") // "K
 const engine = wasmEngine({ bundles: [closureJson] })
 configure({ engine })
 transliterate("iso-rus-Cyrl-Latn-9-2026", "Кириллица")
+
+// 3. Or a PRECOMPILED closure (`iscrs bundle --compiled`): built
+//    documents, deserialized with no ISC parse in wasm. At boot:
+const engine = wasmEngine({ compiledBundles: [compiledJson] })
+// or into an existing engine:
+engine.preloadCompiled(compiledJson)
 ```
 
 Loading is **lazy and per closure**: nothing is parsed until a map is
@@ -55,6 +62,10 @@ engine's pure `mapDependencies`, resolves each source through the
 strategies, and hands the not-yet-loaded part of the closure to
 `loadBundle` (which orders it dependency-first). Maps already in the
 instance are never re-parsed. `loadMap` / `loadMapAsync` preload.
+`bundles` / `compiledBundles` (and `preloadCompiled`) load curated
+closures up front; the compiled channel takes `iscrs bundle --compiled`
+output (`interscript-isc-compiled-bundle` v1, an rs 0.4.8 facade export)
+and skips the in-wasm parse and grammar compile.
 
 | call | host engine | wasm engine |
 | --- | --- | --- |

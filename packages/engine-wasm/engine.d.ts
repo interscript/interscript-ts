@@ -18,6 +18,14 @@ export class Engine {
      */
     loadBundle(json: string): LoadReport;
     /**
+     * Load a PRECOMPILED bundle (`iscrs bundle --compiled` output, or
+     * any `{"format":"interscript-isc-compiled-bundle","version":1,
+     * "maps":{...}}` document): maps deserialize straight into built
+     * documents — no ISC parse, no grammar compile. Same dependency-first,
+     * per-map tolerant report as `loadBundle`.
+     */
+    loadCompiledBundle(json: string): LoadReport;
+    /**
      * Load one map source under `name` (the address transliteration
      * uses). Its dependencies must already be loaded — the error names
      * every one that is not. Loading an existing name replaces it.
@@ -171,6 +179,11 @@ export class TestReport {
 export function loadBundle(json: string): LoadReport;
 
 /**
+ * `Engine::loadCompiledBundle` on the process-wide default engine.
+ */
+export function loadCompiledBundle(json: string): LoadReport;
+
+/**
  * `Engine::loadMap` on the process-wide default engine.
  */
 export function loadMap(name: string, source: string): MapInfo;
@@ -225,12 +238,34 @@ export type InitInput = RequestInfo | URL | Response | BufferSource | WebAssembl
 
 export interface InitOutput {
     readonly memory: WebAssembly.Memory;
+    readonly iscrs_alloc: (a: number) => number;
+    readonly iscrs_engine_free: (a: number) => void;
+    readonly iscrs_engine_new: () => number;
+    readonly iscrs_free: (a: number, b: number) => void;
+    readonly iscrs_has_map: (a: number, b: number, c: number) => number;
+    readonly iscrs_last_error: (a: number, b: number, c: number) => number;
+    readonly iscrs_last_load_report: (a: number, b: number, c: number) => number;
+    readonly iscrs_load_bundle: (a: number, b: number, c: number) => number;
+    readonly iscrs_load_compiled_bundle: (a: number, b: number, c: number) => number;
+    readonly iscrs_load_map: (a: number, b: number, c: number, d: number, e: number) => number;
+    readonly iscrs_map_count: (a: number) => number;
+    readonly iscrs_map_info: (a: number, b: number, c: number, d: number, e: number) => number;
+    readonly iscrs_map_names: (a: number, b: number, c: number) => number;
+    readonly iscrs_run_map_tests: (a: number, b: number, c: number, d: number, e: number) => number;
+    readonly iscrs_transliterate: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => number;
+    readonly iscrs_transliterate_each: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number) => number;
+    readonly iscrs_transliterate_lang: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => number;
+    readonly iscrs_transliterate_reverse: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => number;
+    readonly iscrs_transliterate_reverse_stage: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number) => number;
+    readonly iscrs_transliterate_stage: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number) => number;
+    readonly iscrs_version: (a: number, b: number) => number;
     readonly __wbg_engine_free: (a: number, b: number) => void;
     readonly __wbg_loadreport_free: (a: number, b: number) => void;
     readonly __wbg_mapinfo_free: (a: number, b: number) => void;
     readonly __wbg_testreport_free: (a: number, b: number) => void;
     readonly engine_hasMap: (a: number, b: number, c: number) => number;
     readonly engine_loadBundle: (a: number, b: number, c: number) => [number, number, number];
+    readonly engine_loadCompiledBundle: (a: number, b: number, c: number) => [number, number, number];
     readonly engine_loadMap: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
     readonly engine_mapCount: (a: number) => number;
     readonly engine_mapInfo: (a: number, b: number, c: number) => number;
@@ -244,6 +279,7 @@ export interface InitOutput {
     readonly engine_transliterateReverse: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => [number, number, number, number];
     readonly engine_transliterateStage: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => [number, number, number, number];
     readonly loadBundle: (a: number, b: number) => [number, number, number];
+    readonly loadCompiledBundle: (a: number, b: number) => [number, number, number];
     readonly loadMap: (a: number, b: number, c: number, d: number) => [number, number, number];
     readonly loadreport_failed: (a: number) => number;
     readonly loadreport_failures: (a: number) => [number, number];
@@ -270,26 +306,6 @@ export interface InitOutput {
     readonly transliterateEach: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => [number, number, number, number];
     readonly transliterateReverse: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => [number, number, number, number];
     readonly version: () => [number, number];
-    readonly iscrs_alloc: (a: number) => number;
-    readonly iscrs_engine_free: (a: number) => void;
-    readonly iscrs_engine_new: () => number;
-    readonly iscrs_free: (a: number, b: number) => void;
-    readonly iscrs_has_map: (a: number, b: number, c: number) => number;
-    readonly iscrs_last_error: (a: number, b: number, c: number) => number;
-    readonly iscrs_last_load_report: (a: number, b: number, c: number) => number;
-    readonly iscrs_load_bundle: (a: number, b: number, c: number) => number;
-    readonly iscrs_load_map: (a: number, b: number, c: number, d: number, e: number) => number;
-    readonly iscrs_map_count: (a: number) => number;
-    readonly iscrs_map_info: (a: number, b: number, c: number, d: number, e: number) => number;
-    readonly iscrs_map_names: (a: number, b: number, c: number) => number;
-    readonly iscrs_run_map_tests: (a: number, b: number, c: number, d: number, e: number) => number;
-    readonly iscrs_transliterate: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => number;
-    readonly iscrs_transliterate_each: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number) => number;
-    readonly iscrs_transliterate_lang: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => number;
-    readonly iscrs_transliterate_reverse: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => number;
-    readonly iscrs_transliterate_reverse_stage: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number) => number;
-    readonly iscrs_transliterate_stage: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number) => number;
-    readonly iscrs_version: (a: number, b: number) => number;
     readonly parsanol_c_last_error: () => number;
     readonly parsanol_c_parse: (a: bigint, b: number, c: number, d: number) => number;
     readonly parsanol_c_parse_len: (a: bigint, b: number, c: number, d: number, e: number) => number;

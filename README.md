@@ -113,11 +113,16 @@ const engine = wasmEngine({ bundles: [closureJson] })
 configure({ engine })
 ```
 
+A precompiled closure (`iscrs bundle --compiled`, rs 0.4.8) carries the
+built documents directly — no ISC parse in wasm:
+`wasmEngine({ compiledBundles: [compiledJson] })`, or
+`preloadCompiled(json)` on an existing `WasmEngine`.
+
 Parity is CI-enforced: host === wasm === the rs golden capture, byte for
 byte, on the recorded subset on every pull request and on the whole
 corpus (16k golden rows + 19k embedded-test rows, 461 maps) nightly.
 Cold-start, memory and throughput numbers, the packaging (the engine
-travels in the tarball — 1.17 MB packed, 1.12 MiB — and is only instantiated
+travels in the tarball — 1.24 MB packed, 1.18 MiB — and is only instantiated
 when `engine: "wasm"` is selected; the default host engine never loads
 it), and the worker memory budget (~150–250 B of wasm
 linear memory per byte of the largest map source; never load the whole
