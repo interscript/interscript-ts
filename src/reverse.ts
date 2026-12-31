@@ -122,6 +122,8 @@ export function reverseMap(map: CompiledMap): CompiledMap {
     schemaVersion: 1,
     systemCode: reverseName(map.systemCode),
     dependencies: [...map.dependencies],
+    ...(map.dependencyImports ? { dependencyImports: [...map.dependencyImports] } : {}),
+    ...(map.dependencyAliases ? { dependencyAliases: { ...map.dependencyAliases } } : {}),
     ...(map.languages ? { languages: [...map.languages] } : {}),
     ...(map.metadata ? { metadata: reverseMetadata(map.metadata) } : {}),
     stages,

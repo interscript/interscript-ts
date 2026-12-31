@@ -6,7 +6,7 @@
  * helpers so behaviour stays predictable.
  */
 
-import type { CompiledMap, Item } from "../types.js"
+import type { CompiledMap, Item, SystemCode } from "../types.js"
 import type { MapLoader } from "../loader.js"
 
 export class ExecutionContext {
@@ -56,24 +56,63 @@ export class ExecutionContext {
     this.runChain = runChain
   }
 
+  /**
+   * IS-1 v2 R6.2: the targets whose aliases join the BARE alias scope.
+   * Only unaliased dependency declarations are library imports; an
+   * aliased dependency (`dependency "x" as dep`) is not an import. A
+   * legacy map without `dependencyImports` treats every declared
+   * dependency as an import (the pre-ruling behaviour).
+   */
+  private importsOf(map: CompiledMap): readonly SystemCode[] {
+    return map.dependencyImports ?? map.dependencies
+  }
+
+  /**
+   * `Document#imported_aliases[name]`: the map's own aliases first,
+   * then each imported (unaliased) dependency's OWN aliases — one level,
+   * own aliases winning over imported ones (ruby
+   * `d.document.aliases.merge(aliases)`).
+   */
+  private resolveInScope(map: CompiledMap, name: string): Item | undefined {
+    const own = map.aliases.get(name)
+    if (own) return own
+    if (!this.loader) return undefined
+    for (const dep of this.importsOf(map)) {
+      try {
+        const depMap = this.loader.load(dep)
+        const depAlias = depMap.aliases.get(name)
+        if (depAlias) return depAlias
+      } catch {
+        // dependency not loadable; skip
+      }
+    }
+    return undefined
+  }
+
+  /**
+   * Resolve an alias reference per IS-1 v2 R6.2–R6.4:
+   * - `<alias>.<name>`: qualified through the dependency declared
+   *   `dependency "x" as <alias>`; resolves in the dependency document's
+   *   imported scope (its own aliases, then its imports), never in the
+   *   current map;
+   * - bare name: the current map's own aliases, then the aliases of
+   *   UNALIASED dependencies only (an aliased dependency is not an
+   *   import; a bare reference to its aliases is a named error).
+   */
   resolveAlias(name: string): Item | undefined {
     if (this.aliasCache.has(name)) return this.aliasCache.get(name)
-    // Try the current map's aliases first
-    let resolved = this.map.aliases.get(name)
-    // If not found, try dependency maps' aliases (transitive resolution)
-    if (!resolved && this.loader) {
-      for (const dep of this.map.dependencies) {
-        try {
-          const depMap = this.loader.load(dep)
-          const depAlias = depMap.aliases.get(name)
-          if (depAlias) {
-            resolved = depAlias
-            break
-          }
-        } catch {
-          // dependency not loadable; skip
-        }
+    let resolved: Item | undefined
+    if (name.includes(".")) {
+      const dot = name.indexOf(".")
+      const prefix = name.slice(0, dot)
+      const rest = name.slice(dot + 1)
+      const target = this.map.dependencyAliases?.[prefix]
+      if (target !== undefined && this.loader) {
+        const depMap = this.loader.load(target)
+        resolved = this.resolveInScope(depMap, rest)
       }
+    } else {
+      resolved = this.resolveInScope(this.map, name)
     }
     if (resolved) this.aliasCache.set(name, resolved)
     return resolved

@@ -6,10 +6,20 @@
  * keeps the interpreter's inner loop tight (DRY + performance).
  */
 
-import type { Item } from "../types.js"
+import type { AliasItem, Item } from "../types.js"
 import type { ExecutionContext } from "./context.js"
 import { MapLogicError } from "../errors.js"
 import { regexpEscape } from "../stdlib.js"
+
+/**
+ * The lookup key for an alias reference: a dependency-qualified
+ * reference arrives either with the `map` field (ruby JsonIR /
+ * Node::Item::Alias) or dotted in `name` (the ISC action layer's
+ * `dep.name`); both resolve as `<map>.<name>` (IS-1 v2 R6.4).
+ */
+function aliasKey(item: AliasItem): string {
+  return item.map ? `${item.map}.${item.name}` : item.name
+}
 
 /** Compiled form of a pattern Item. */
 export interface CompiledItem {
@@ -59,17 +69,28 @@ export function compileItem(item: Item, ctx: ExecutionContext, classCtx = false)
     }
 
     case "alias": {
-      // Stdlib aliases (single characters like \w, \b, etc.)
-      const stdlib = STDLIB_ALIASES[item.name]
-      if (stdlib) return stdlib
-      const resolved = ctx.resolveAlias(item.name)
+      // Stdlib aliases (single characters like \w, \b, etc.) — a
+      // dependency-qualified reference never resolves through stdlib.
+      const key = aliasKey(item)
+      if (!item.map) {
+        const stdlib = STDLIB_ALIASES[item.name]
+        if (stdlib) return stdlib
+      }
+      const resolved = ctx.resolveAlias(key)
       // WO18 G3 (parity audit): an unresolved alias is map-logic damage,
       // not an empty matcher. Compiling `re: ""` matched at every string
       // boundary and silently spliced the replacement text ("a" ->
       // "XaX"); ruby raises SystemConversionError and rs fails at load.
-      if (!resolved) throw new MapLogicError(`Alias ${item.name} not found`)
-      if (classCtx && !ctx.map.aliases.has(item.name) && resolved.kind === "string") {
+      if (!resolved) throw new MapLogicError(`Alias ${key} not found`)
+      if (
+        classCtx &&
+        !key.includes(".") &&
+        !ctx.map.aliases.has(key) &&
+        resolved.kind === "string"
+      ) {
         // Imported charset alias in class position: per-character set.
+        // A qualified `<alias>.<name>` reference is not an import and
+        // keeps word (sequence) semantics, matching ruby/rs.
         return stringCharset(resolved.value)
       }
       return compileItem(resolved, ctx, classCtx)
@@ -165,9 +186,11 @@ export function compileToLiteral(item: Item, ctx: ExecutionContext): string | nu
       return item.value
 
     case "alias": {
-      const stdlib = STDLIB_ALIASES[item.name]
-      if (stdlib) return stdlib.literal === "" ? null : stdlib.literal
-      const resolved = ctx.resolveAlias(item.name)
+      if (!item.map) {
+        const stdlib = STDLIB_ALIASES[item.name]
+        if (stdlib) return stdlib.literal === "" ? null : stdlib.literal
+      }
+      const resolved = ctx.resolveAlias(aliasKey(item))
       if (!resolved) return null
       return compileToLiteral(resolved, ctx)
     }
@@ -218,9 +241,8 @@ export function expandFromLiterals(item: Item, ctx: ExecutionContext): string[] 
       return [item.value]
 
     case "alias": {
-      const stdlib = STDLIB_ALIASES[item.name]
-      if (stdlib) return null
-      const resolved = ctx.resolveAlias(item.name)
+      if (!item.map && STDLIB_ALIASES[item.name]) return null
+      const resolved = ctx.resolveAlias(aliasKey(item))
       if (!resolved) return null
       return expandFromLiterals(resolved, ctx)
     }
@@ -291,9 +313,9 @@ export function maxLengthOfItem(item: Item, ctx: ExecutionContext): number {
     case "capture_ref":
       return 1
     case "alias": {
-      if (item.name === "none") return 0
-      if (STDLIB_ALIASES[item.name]) return 1
-      const resolved = ctx.resolveAlias(item.name)
+      if (!item.map && item.name === "none") return 0
+      if (!item.map && STDLIB_ALIASES[item.name]) return 1
+      const resolved = ctx.resolveAlias(aliasKey(item))
       return resolved ? maxLengthOfItem(resolved, ctx) : 1
     }
     case "any":

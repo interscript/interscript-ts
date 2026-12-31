@@ -389,32 +389,40 @@ stage main {
     expect(doc.stages[0]?.body[1]?.kind).toBe("decompose")
   })
 
-  it("parses string_case ops (upcase, downcase)", () => {
+  it("parses string_case ops (upcase, downcase, reverse, strip, swapcase)", () => {
     const doc = parseIsc(
       minimalWrap(`
 stage main {
   upcase
   downcase
+  reverse
+  strip
+  swapcase
 }`),
     )
     expect(doc.stages[0]?.body[0]).toMatchObject({ kind: "string_case", op: "upcase" })
     expect(doc.stages[0]?.body[1]).toMatchObject({ kind: "string_case", op: "downcase" })
+    expect(doc.stages[0]?.body[2]).toMatchObject({ kind: "string_case", op: "reverse" })
+    expect(doc.stages[0]?.body[3]).toMatchObject({ kind: "string_case", op: "strip" })
+    expect(doc.stages[0]?.body[4]).toMatchObject({ kind: "string_case", op: "swapcase" })
   })
 
-  it("silently drops stray identifiers in stage body for Ruby parity", () => {
-    const doc = parseIsc(
-      minimalWrap(`
+  it("rejects stray identifiers in stage bodies (strict parse, IS-1 v2 R8.1)", () => {
+    // A4 strict-parse sync: the parsanol PG grammar dropped its `noop`
+    // alternative, so a bare identifier is a parse error like the Ruby
+    // DSL grammar (vector tst-stray-1) and the Rust portable grammar.
+    expect(() =>
+      parseIsc(
+        minimalWrap(`
 stage main {
   parallel {
 s
     sub "a" "A"
   }
 }`),
-    )
-    const parallel = doc.stages[0]?.body[0]
-    if (parallel?.kind === "parallel") {
-      expect(parallel.rules.length).toBe(1)
-    }
+      ),
+    ).toThrow(IscParseError)
+    expect(() => parseIsc(minimalWrap(`stage main { strayident }`))).toThrow(IscParseError)
   })
 })
 

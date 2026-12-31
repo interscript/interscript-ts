@@ -199,11 +199,15 @@ export class TreeToDocument {
     }
     if (h.alias !== undefined) {
       const a = hash(h.alias)
-      // Qualified alias references inside items (`a.b`) never occur in the
-      // corpus and the hand parser has no qualified form; keep the dotted
-      // spelling when the grammar captures one.
-      const q = a.qualified_name !== undefined ? "." + identifier(a.qualified_name) : ""
-      return { type: "alias_ref", name: identifier(a) + q }
+      // A qualified alias reference (`dep.name`) carries the dependency
+      // alias in `map` and the member name in `name`, matching ruby's
+      // JsonIR Alias shape (the grammar captures the qualifier as
+      // `identifier` and the member as `qualified_name`); the runtime
+      // resolves it through the compiled map's dependencyAliases (IS-1
+      // v2 R6.4), never as a literal alias name.
+      return a.qualified_name !== undefined
+        ? { type: "alias_ref", name: identifier(a.qualified_name), map: identifier(a) }
+        : { type: "alias_ref", name: identifier(a) }
     }
     throw new Error(`unknown item atom ${JSON.stringify(Object.keys(h))}`)
   }
@@ -271,16 +275,14 @@ export class TreeToDocument {
   }
 
   /**
-   * rule_items for parallel/sequence/override blocks: skip comment/noop
-   * rows; `use` directives splice into the pass (canonical grammar
-   * rule_line — expand() resolves them in place, spec §3.2).
+   * rule_items for parallel/sequence/override blocks: skip comment rows
+   * (stray identifiers are a parse error since the strict-parse sync,
+   * IS-1 v2 R8.1); `use` directives splice into the pass (canonical
+   * grammar rule_line — expand() resolves them in place, spec §3.2).
    */
   private ruleList(trees: Tree[]): (IscRule | IscUseItem)[] {
     return trees
-      .filter((t) => {
-        const h = hash(t)
-        return h.comment === undefined && h.noop === undefined
-      })
+      .filter((t) => hash(t).comment === undefined)
       .map((t) => {
         const h = hash(t)
         return h.use !== undefined ? this.useItem(h) : this.rule(t)
@@ -309,7 +311,7 @@ export class TreeToDocument {
     const out: IscStageItem[] = []
     for (const tree of trees) {
       const h = hash(tree)
-      if (h.comment !== undefined || h.noop !== undefined) continue
+      if (h.comment !== undefined) continue
       if (h.bare_rule !== undefined) {
         out.push({ kind: "bare_rule", rule: this.rule(h.bare_rule) })
         continue
