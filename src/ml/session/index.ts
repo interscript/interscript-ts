@@ -80,7 +80,11 @@ export async function createSession(
     return (await import("./litert-web.js")).createLitertSession(modelData, litertOpts)
   }
 
-  const backend = (opts.backend ?? detectBackend() === "node") ? "node" : "web"
+  // explicit option wins over detection; anything but "node" (browser,
+  // edge workers, unknown hosts) takes the web backend. Comparing the
+  // resolved value — not the raw option — keeps an explicit "web" from
+  // being treated as truthy and routed to onnxruntime-node (#198).
+  const backend = (opts.backend ?? detectBackend()) === "node" ? "node" : "web"
   if (backend === "node") {
     return (await import("./onnx-node.js")).createNodeSession(modelData)
   }
