@@ -7,6 +7,12 @@
  */
 
 /**
+ * Replacement for a trie match: literal text, or a function applied to
+ * the matched text (IS-1 v2 R10.1: a `to` fn literal).
+ */
+export type ParallelReplacement = string | ((matched: string) => string)
+
+/**
  * Apply parallel string replacements in a single pass.
  *
  * Replaces all (from, to) pairs simultaneously, longest-from-first to
@@ -16,7 +22,7 @@
  */
 export function parallelReplace(
   input: string,
-  pairs: readonly (readonly [string, string])[],
+  pairs: readonly (readonly [string, ParallelReplacement])[],
 ): string {
   if (pairs.length === 0) return input
   return parallelReplaceTree(input, compileParallelTree(pairs))
@@ -24,14 +30,15 @@ export function parallelReplace(
 
 /**
  * Trie node for parallel replacement. Maps char code → child node.
- * `match` holds the replacement string when this node is the end of a
+ * `match` holds the replacement (a literal string, or a function
+ * applied to the matched text) when this node is the end of a
  * complete "from" pattern.
  *
  * Port of Ruby's nested-hash tree with `nil` sentinel for matches.
  */
 export interface ParallelTrieNode {
   readonly children: Map<number, ParallelTrieNode>
-  match: string | null
+  match: ParallelReplacement | null
 }
 
 export function emptyTrieNode(): ParallelTrieNode {
@@ -48,7 +55,7 @@ export function emptyTrieNode(): ParallelTrieNode {
  * Port of `Interscript::Stdlib.parallel_replace_compile_tree`.
  */
 export function compileParallelTree(
-  pairs: readonly (readonly [string, string])[],
+  pairs: readonly (readonly [string, ParallelReplacement])[],
 ): ParallelTrieNode {
   const root = emptyTrieNode()
   for (const [from, to] of pairs) {
@@ -88,7 +95,7 @@ export function parallelReplaceTree(input: string, tree: ParallelTrieNode): stri
   while (i < len) {
     let branch = tree
     let matchEnd = 0
-    let matchReplacement: string | null = null
+    let matchReplacement: ParallelReplacement | null = null
 
     for (let j = 0; i + j < len; j++) {
       const code = input.charCodeAt(i + j)
@@ -102,7 +109,10 @@ export function parallelReplaceTree(input: string, tree: ParallelTrieNode): stri
     }
 
     if (matchReplacement !== null && matchEnd > 0) {
-      out += matchReplacement
+      out +=
+        typeof matchReplacement === "string"
+          ? matchReplacement
+          : matchReplacement(input.slice(i, i + matchEnd))
       i += matchEnd
     } else {
       out += input[i]

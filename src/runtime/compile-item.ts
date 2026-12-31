@@ -313,6 +313,11 @@ export function maxLengthOfItem(item: Item, ctx: ExecutionContext): number {
  * Stdlib alias table — single-character aliases like `:word`, `:boundary`.
  * Mirrors Interscript::Stdlib::ALIASES in Ruby.
  */
+const BOUNDARY_RE =
+  "(?:(?<![\\p{L}\\p{M}])(?=[\\p{L}\\p{M}])|(?<=[\\p{L}\\p{M}])(?![\\p{L}\\p{M}]))"
+const NON_WORD_BOUNDARY_RE =
+  "(?:(?<=[\\p{L}\\p{M}])(?=[\\p{L}\\p{M}])|(?<![\\p{L}\\p{M}])(?![\\p{L}\\p{M}]))"
+
 const STDLIB_ALIASES: Readonly<Record<string, CompiledItem>> = Object.freeze({
   any_character: { re: ".", literal: "" },
   none: { re: "", literal: "" },
@@ -324,14 +329,13 @@ const STDLIB_ALIASES: Readonly<Record<string, CompiledItem>> = Object.freeze({
   // most maps work because their boundary usage is at start-of-string
   // or after whitespace — cases where ASCII \b happens to coincide
   // with the Unicode form.
-  boundary: {
-    re: "(?:(?<![\\p{L}\\p{M}])(?=[\\p{L}\\p{M}])|(?<=[\\p{L}\\p{M}])(?![\\p{L}\\p{M}]))",
-    literal: "",
-  },
-  non_word_boundary: {
-    re: "(?:(?<=[\\p{L}\\p{M}])(?=[\\p{L}\\p{M}])|(?<![\\p{L}\\p{M}])(?![\\p{L}\\p{M}]))",
-    literal: "",
-  },
+  boundary: { re: BOUNDARY_RE, literal: "" },
+  non_word_boundary: { re: NON_WORD_BOUNDARY_RE, literal: "" },
+  // IS-1 v2 R7.2/R7.3: grammar-token synonyms of the Stdlib boundary
+  // aliases (`word_boundary` == `boundary`, `non_boundary` ==
+  // `non_word_boundary`).
+  word_boundary: { re: BOUNDARY_RE, literal: "" },
+  non_boundary: { re: NON_WORD_BOUNDARY_RE, literal: "" },
   // word / not_word mirror Ruby's default ASCII-only \w / \W. Only one
   // map (odni-che-Cyrl-Latn-2015) uses these aliases — its palochka
   // rule depends on Cyrillic being treated as non-word. ASCII-only

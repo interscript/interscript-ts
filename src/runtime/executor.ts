@@ -22,6 +22,7 @@ import {
   parallelReplaceTree,
   parallelMegaregexp,
   type MegaregexpRule,
+  type ParallelReplacement,
   downcase,
   upcase,
   titleCase,
@@ -209,15 +210,24 @@ const executors: { [K in RuleKind]: RuleExecutorFor<K> } = {
     const anyConstrained = subRules.some((r) => !treeCompatible(r))
 
     if (!anyConstrained) {
-      // Tree mode: every from must compile to literal(s)
-      const triePairs: [string, string][] = []
+      // Tree mode: every from must compile to literal(s).
+      const triePairs: [string, ParallelReplacement][] = []
       for (const r of subRules) {
-        if (r.to && r.to.kind === "funcall_inline") continue
-        const toLit = r.to ? compileToLiteral(r.to, ctx) : ""
-        if (toLit === null) continue
+        // R10.1: a `to` fn literal is carried as a callable applied to
+        // the matched text; the block stays on the trie path so §3
+        // last-declared-wins for duplicate `from`s is preserved.
+        let toRepl: ParallelReplacement | null
+        if (r.to && r.to.kind === "funcall_inline") {
+          const fn = resolveFunction(ctx, r.to.name)
+          if (!fn) throw new MapLogicError(`Unknown inline function: ${r.to.name}`)
+          toRepl = (matched: string) => fn(matched)
+        } else {
+          toRepl = r.to ? compileToLiteral(r.to, ctx) : ""
+        }
+        if (toRepl === null) continue
         const fromAlts = expandFromLiterals(r.from!, ctx)
         if (fromAlts === null) continue
-        for (const fromLit of fromAlts) triePairs.push([fromLit, toLit])
+        for (const fromLit of fromAlts) triePairs.push([fromLit, toRepl])
       }
       if (triePairs.length > 0) {
         ctx.current = parallelReplaceTree(ctx.current, compileParallelTree(triePairs))

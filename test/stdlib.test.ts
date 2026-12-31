@@ -37,6 +37,13 @@ describe("stdlib", () => {
       expect(parallelReplace("abc", [])).toBe("abc")
     })
 
+    it("applies a callable replacement to the matched text (R10.1)", () => {
+      // A `to` fn literal travels the trie as a function of the match.
+      expect(parallelReplace("xaby", [["ab", (matched: string) => matched.toUpperCase()]])).toBe(
+        "xABy",
+      )
+    })
+
     it("handles overlapping pairs deterministically", () => {
       expect(
         parallelReplace("aaa", [
