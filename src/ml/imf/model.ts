@@ -203,6 +203,9 @@ export class IMFModel {
         const r = await run([PAD_ID])
         consumed = 1
         plainSeq = [PAD_ID]
+        // KV: keep the PAD step's presents — later feeds and a
+        // rewindToLen(1) continue from them, not from empty pasts
+        if (kv) present = r.presents
         pending = r.argmaxes[0]!
         return pending
       },
