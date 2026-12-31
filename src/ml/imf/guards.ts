@@ -10,7 +10,13 @@
 
 import { decode } from "./tokens.js"
 
-const HARAQAT = /[ً-ْٰٓ-ٕٖ-ٟۖ-ۭ]/g
+// Haraqat proper: U+064B..U+0652 (tanwin, fatha, damma, kasra, shadda,
+// sukun). Skeleton marks are NOT haraqat and stay: U+0654 ARABIC HAMZA
+// ABOVE (Urdu/Farsi heh + hamza, e.g. نقطۂ) and U+0670 dagger alef are
+// part of the reference input (urd-vocalized-2.1 conformance row 35;
+// interscript-models scripts/sota_feas_lexicon_coverage.py: "strip
+// U+064B..U+0652 (src keeps U+0654/U+0670)").
+const HARAQAT = /[\u064B-\u0652]/g
 
 const PRESENTATION_LIGATURES: ReadonlyArray<[string, string]> = [
   ["\uFEF5", "\u0644\u0622"],
@@ -24,8 +30,10 @@ const PRESENTATION_LIGATURES: ReadonlyArray<[string, string]> = [
 ]
 
 /** Normalize user input for models trained on stripped text: remove
- * pre-existing haraqat and decompose Arabic presentation-form
- * ligatures. Non-Arabic text passes through untouched. */
+ * pre-existing haraqat (U+064B..U+0652) and decompose Arabic
+ * presentation-form ligatures. Skeleton marks (U+0654 hamza above,
+ * U+0670 dagger alef) are preserved, matching the raw `src` the
+ * reference feeds. Non-Arabic text passes through untouched. */
 export function normalizeArabicInput(text: string): string {
   let out = text.replace(HARAQAT, "")
   for (const [lig, expansion] of PRESENTATION_LIGATURES) {
