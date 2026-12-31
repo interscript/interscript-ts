@@ -66,10 +66,21 @@ export function iscToCompiledMap(
   for (const a of expanded.aliases) {
     aliases[a.name] = convertItem(a.value)
   }
-  // Build alias → target system code map for run-rule resolution.
+  // Build alias → target system code map for run-rule resolution, and
+  // the IS-1 v2 R6.2/R6.3 dependency scoping (library imports vs
+  // qualified aliases). Emitted as additive fields only when the map
+  // actually declares dependencies, so dependency-free maps keep their
+  // exact pre-ruling JSON shape.
   const depAliases = new Map<string, string>()
+  const dependencyAliases: Record<string, string> = {}
+  const dependencyImports: string[] = []
   for (const d of expanded.dependencies) {
-    if (d.aliasName) depAliases.set(d.aliasName, d.target)
+    if (d.aliasName) {
+      depAliases.set(d.aliasName, d.target)
+      dependencyAliases[d.aliasName] = d.target
+    } else {
+      dependencyImports.push(d.target)
+    }
   }
   const resolveDep = (name: string): string => depAliases.get(name) ?? name
   const stages = expanded.stages.map((s) => convertStage(s, resolveDep))
@@ -78,6 +89,7 @@ export function iscToCompiledMap(
     schemaVersion: 1 as const,
     systemCode: expanded.systemCode,
     dependencies: expanded.dependencies.map((d) => d.target),
+    ...(expanded.dependencies.length > 0 ? { dependencyImports, dependencyAliases } : {}),
     // IR WF-1 extension: languages declared by the map (absent when the
     // map declares none, preserving the legacy JSON shape byte-for-byte).
     ...(expanded.languages && expanded.languages.length > 0
@@ -237,7 +249,11 @@ function convertItem(item: IscItem): Item {
       )
     }
     case "alias_ref": {
-      const r: AliasItem = { kind: "alias", name: item.name }
+      const r: AliasItem = {
+        kind: "alias",
+        name: item.name,
+        ...(item.map !== undefined ? { map: item.map } : {}),
+      }
       return r
     }
     case "capture": {

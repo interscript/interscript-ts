@@ -82,7 +82,7 @@ export type IscItem =
   | { type: "none" }
   | { type: "primitive"; name: string }
   | { type: "function"; name: string }
-  | { type: "alias_ref"; name: string }
+  | { type: "alias_ref"; name: string; map?: string }
   | { type: "capture"; index: number }
   | { type: "capture_group"; inner: IscItem }
   | { type: "concat"; parts: readonly IscItem[] }
