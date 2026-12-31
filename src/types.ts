@@ -51,6 +51,18 @@ export interface CompiledMapJson {
    * Absent when the map declares none (legacy JSON shape unchanged).
    */
   readonly languages?: readonly string[]
+  /**
+   * IS-1 v2 R6.2/R6.3 — dependency scoping (additive; emitted only when
+   * the map declares dependencies):
+   *   dependencyImports  targets declared WITHOUT `as`: library imports
+   *                      whose own aliases join the bare alias scope;
+   *   dependencyAliases  alias -> target for `dependency "x" as a`:
+   *                      reachable only as `<alias>.<name>`.
+   * Absent `dependencyImports` = a legacy artifact, where every
+   * dependency target is treated as an import (pre-ruling behaviour).
+   */
+  readonly dependencyImports?: readonly SystemCode[]
+  readonly dependencyAliases?: Readonly<Record<string, SystemCode>>
   readonly metadata?: Readonly<Record<string, unknown>>
   readonly stages: readonly Stage[]
   readonly aliases: Readonly<Record<string, Item>>
@@ -69,6 +81,10 @@ export interface CompiledMap {
   readonly dependencies: readonly SystemCode[]
   /** ISC-WF-1 W3 — declared languages; absent when the map declares none. */
   readonly languages?: readonly string[]
+  /** IS-1 v2 R6.2 — unaliased dependency targets (library imports). */
+  readonly dependencyImports?: readonly SystemCode[]
+  /** IS-1 v2 R6.3 — dependency alias -> target (`dependency "x" as a`). */
+  readonly dependencyAliases?: Readonly<Record<string, SystemCode>>
   readonly metadata?: Readonly<Record<string, unknown>>
   readonly stages: readonly Stage[]
   readonly aliases: ReadonlyMap<string, Item>
