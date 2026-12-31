@@ -82,6 +82,7 @@ const REVERSE_FUNCTION: Readonly<Record<string, string>> = Object.freeze({
  */
 const BOUNDARY_LIKE_ALIASES: ReadonlySet<string> = new Set([
   "boundary",
+  "word_boundary",
   "non_boundary",
   "non_word_boundary",
   "line_start",
