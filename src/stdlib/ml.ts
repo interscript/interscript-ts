@@ -17,11 +17,16 @@
  *
  * Unshaped keys keep the legacy `No rababa config registered under ...`
  * error without touching the index.
+ *
+ * A bare `rababa` (no `config:`) raises `MapLogicError: rababa requires
+ * config:` — R12.2 of IS-1 v2, parity with the Ruby and Rust runtimes;
+ * it never falls back to a default config.
  */
 
 import { unzipSync } from "fflate"
 import { load as loadYaml } from "js-yaml"
 
+import { MapLogicError } from "../errors.js"
 import { createSession } from "../ml/session/index.js"
 import { createRababaModel } from "../ml/models/rababa/diacritizer.js"
 import type { RababaConfig } from "../ml/models/rababa/diacritizer.js"
@@ -176,11 +181,17 @@ async function fetchBytesLocal(url: string): Promise<Uint8Array> {
  * index. The function registry in `executor.ts` dispatches funcalls
  * with `name: "rababa"` to this function.
  *
+ * A bare `rababa` (no `config:`) is a map-logic error (IS-1 v2 R12.2):
+ * `MapLogicError: rababa requires config:`.
+ *
  * Async — the function executor must use `transliterateAsync` when
  * a map's stage contains a rababa call (see #67).
  */
 export async function rababa(input: string, opts: { config?: string } = {}): Promise<string> {
-  const configKey = opts.config ?? "200"
+  const configKey = opts.config
+  if (configKey === undefined || configKey === null) {
+    throw new MapLogicError("rababa requires config:")
+  }
   const runner = await getRababa(configKey)
   return runner.diacritize(input)
 }

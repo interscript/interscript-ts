@@ -22,6 +22,7 @@ import { reconcileStrings } from "../../src/ml/models/rababa/reconciler.js"
 import { rababa, rababaReverse } from "../../src/stdlib/ml.js"
 import { HostEngine } from "../../src/engine/host.js"
 import { iscBundledStrategy } from "../../src/isc/loader.js"
+import { MapLogicError } from "../../src/errors.js"
 
 describe("Rababa haraqat constants", () => {
   it("has 8 basic haraqat", () => {
@@ -236,5 +237,28 @@ describe("rababa config: IMF model id (models.yaml registry)", () => {
       const host = new HostEngine([iscBundledStrategy(sources)])
       expect(await host.transliterateAsync("rev:rababa-imf", INPUT, "main")).toBe(OUTPUT)
     })
+  })
+})
+
+describe("rababa config: bare rababa (IS-1 v2 R12.2)", () => {
+  const INPUT = "\u0643\u062A\u0628"
+
+  it("rejects a bare rababa call with MapLogicError, never a default config", async () => {
+    await expect(rababa(INPUT)).rejects.toThrow(MapLogicError)
+    await expect(rababa(INPUT)).rejects.toThrow(/rababa requires config:/)
+    await expect(rababa(INPUT, {})).rejects.toThrow(MapLogicError)
+  })
+
+  it("a map with a bare rababa rejects on transliterateAsync with MapLogicError", async () => {
+    const sources = {
+      "rev:rababa-bare": 'system "rev:rababa-bare" {\nstage main {\n  rababa\n}\n}',
+    }
+    const host = new HostEngine([iscBundledStrategy(sources)])
+    await expect(host.transliterateAsync("rev:rababa-bare", INPUT, "main")).rejects.toThrow(
+      MapLogicError,
+    )
+    await expect(host.transliterateAsync("rev:rababa-bare", INPUT, "main")).rejects.toThrow(
+      /rababa requires config:/,
+    )
   })
 })
