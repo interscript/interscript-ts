@@ -165,15 +165,29 @@ describe("wasm engine — loading", () => {
     expect((caught as Error).message).toContain("parse failed")
   })
 
-  it("ML funcall maps do not build in wasm (host parses them, runs them async)", () => {
+  it("ML funcall maps load in wasm but refuse at run as UnsupportedOperationError", async () => {
     const ml: Sources = {
       ...wf1,
       ["rev:ml" as string]: 'system "rev:ml" {\nstage main {\nrababa config: "200"\n}\n}',
+      ["rev:ml-bare" as string]: 'system "rev:ml-bare" {\nstage main {\nrababa\n}\n}',
     }
     const wasm = new WasmEngine({ strategies: [iscBundledStrategy(ml)] })
     const w = outcome(() => wasm.transliterate("rev:ml", "محمد", "main"))
     expect(w.ok).toBe(false)
-    expect(() => wasm.transliterate("rev:ml", "محمد", "main")).toThrow(IscLoadError)
+    expect(() => wasm.transliterate("rev:ml", "محمد", "main")).toThrow(UnsupportedOperationError)
+    expect(() => wasm.transliterate("rev:ml", "محمد", "main")).toThrow(
+      /unsupported: funcall "rababa" needs ONNX Runtime/,
+    )
+    // R12.2 on the sync wasm surface: a bare rababa is a MapLogicError
+    // (rs raises it before the ml-feature gate), never an unsupported error
+    expect(() => wasm.transliterate("rev:ml-bare", "محمد", "main")).toThrow(MapLogicError)
+    expect(() => wasm.transliterate("rev:ml-bare", "محمد", "main")).toThrow(
+      /rababa requires config:/,
+    )
+    // the runtime-level async path does not treat that MapLogicError as an
+    // ML-funcall-unsupported fallback: it propagates as-is
+    configure({ strategies: [iscBundledStrategy(ml)], engine: "wasm" })
+    await expect(transliterateAsync("rev:ml-bare", "محمد")).rejects.toThrow(MapLogicError)
     // the host loads it and refuses on the sync path (use transliterateAsync)
     const host = new HostEngine([iscBundledStrategy(ml)])
     expect(host.loadMap("rev:ml").systemCode).toBe("rev:ml")
@@ -569,7 +583,7 @@ describe("wasm engine — lifecycle", () => {
     wasm.loadMap("var-ara-Arab-Arab-rababa")
     expect(wasm.loadedMaps()).toContain("var-ara-Arab-Arab-rababa")
     expect(() => wasm.transliterate("var-ara-Arab-Arab-rababa", "قطر", "main")).toThrow(
-      IscLoadError,
+      UnsupportedOperationError,
     )
     // a known-good map from the corpus still loads
     expect(wasm.transliterate("iso-rus-Cyrl-Latn-9-2026", "Кириллица", "main")).toBe("Kirillica")

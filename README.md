@@ -145,11 +145,13 @@ corpus into one instance in a 128 MB isolate) are in
 
 Unshaped keys keep the legacy ``No rababa config registered under '…'``
 error without touching the index. `rababa_reverse` (harakat stripping)
-is deterministic and needs no model.
+is deterministic and needs no model. A bare `rababa` (no `config:`) is a
+`MapLogicError` (`rababa requires config:`) on every surface — it never
+falls back to a default config.
 
 | path | `rababa config: "200"` | `rababa config: "<model-id>"` | `rababa_reverse` |
 |---|---|---|---|
-| wasm engine (`engine: "wasm"`, the default) | map loads; running refuses with `IscLoadError` (the wasm module has no `ml` feature) | same `Unsupported` refusal | runs |
+| wasm engine (`engine: "wasm"`, the default) | map loads; running refuses with `UnsupportedOperationError` (the wasm module has no `ml` feature) | same `Unsupported` refusal | runs |
 | host engine (`engine: "host"`, and the automatic `transliterateAsync` fallback for ML funcall maps) | yes — CBHG ONNX through `onnxruntime-node` / `onnxruntime-web` | yes — plane or IMF v1 through the `imf` registry (`onnxruntime-node` in Node, `onnxruntime-web` in browsers) | yes |
 
 ## CLI

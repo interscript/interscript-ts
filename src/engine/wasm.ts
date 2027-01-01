@@ -22,7 +22,8 @@
  *
  * Gaps vs the host engine, by construction of the wasm facade:
  *   - ML funcall maps (rababa / secryst) fail in wasm (`unsupported: …`
- *     → `IscLoadError`); the host runs them through `transliterateAsync`.
+ *     → `UnsupportedOperationError`); the host runs them through
+ *     `transliterateAsync`.
  *   - `transliterateEach` exists only here — the host executor collapses
  *     `any(...)` to its first alternative and has no enumeration
  *     (it throws `UnsupportedOperationError`).
@@ -42,6 +43,7 @@ import {
   MapLogicError,
   MapNotFoundError,
   SystemConversionError,
+  UnsupportedOperationError,
 } from "../errors.js"
 import { IscLoadError } from "../isc/types.js"
 import { detectCandidates } from "../detector.js"
@@ -97,19 +99,24 @@ export interface WasmEngineOptions {
 const BUNDLE_FORMAT = "interscript-isc-bundle"
 const MAP_LOGIC_PREFIX = "map logic error: "
 const NOT_LOCATED_PREFIX = "couldn't locate map"
+const UNSUPPORTED_PREFIX = "unsupported: "
 
 /**
  * Translate an engine error message into the typed hierarchy. The wasm
  * boundary carries `Display` strings of the rs `Error` enum (interscript-rs
  * `src/error.rs`); the prefixes are that enum's, one branch per class.
- * Anything else is a map that could not be built (parse failed /
- * unsupported / dependency cycle): the class the host's ISC loader raises
- * for a bad source. Callers prefix the map name where the message lacks it.
+ * `unsupported: …` is the rs `Error::Unsupported` — an operation this
+ * build cannot run (e.g. a `rababa` funcall in the `ml`-less wasm core):
+ * `UnsupportedOperationError`, never a load error. Anything else is a map
+ * that could not be built (parse failed / dependency cycle): the class the
+ * host's ISC loader raises for a bad source. Callers prefix the map name
+ * where the message lacks it.
  */
 function engineError(message: string, systemCode: SystemCode): Error {
   if (message.startsWith(NOT_LOCATED_PREFIX)) return new MapNotFoundError(systemCode)
   if (message.startsWith(MAP_LOGIC_PREFIX))
     return new MapLogicError(message.slice(MAP_LOGIC_PREFIX.length))
+  if (message.startsWith(UNSUPPORTED_PREFIX)) return new UnsupportedOperationError(message)
   return new IscLoadError(message)
 }
 

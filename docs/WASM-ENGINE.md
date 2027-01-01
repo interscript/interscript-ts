@@ -81,13 +81,15 @@ The wasm facade serves reverse mode and the ruby reverse-name load
 fallback (a missing map whose reverse-named sibling is loaded runs that
 sibling reversed — the core's `resolve()`; a real map always wins over an
 already-loaded reverse-name sibling). Remaining gaps: ML funcall maps
-(rababa / secryst) do not run in wasm — `IscLoadError("…: unsupported:
-funcall \"rababa\" …")` — while the host runs them through
+(rababa / secryst) do not run in wasm — `UnsupportedOperationError("…:
+unsupported: funcall \"rababa\" …")` — while the host runs them through
 `transliterateAsync`; and `transliterateEach` is wasm-only (the host
 executor has no alternative enumeration). Engine errors keep the typed
 hierarchy: `couldn't locate map` → `MapNotFoundError`, `map logic
 error:` → `MapLogicError` (e.g. a missing stage, same message as the
-host), parse/unsupported/cycle → `IscLoadError`.
+host), `unsupported:` → `UnsupportedOperationError` (the operation
+needs something this build lacks, e.g. the `ml` feature); parse and
+dependency-cycle failures → `IscLoadError`.
 
 ### Booting the module
 

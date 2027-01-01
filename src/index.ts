@@ -20,7 +20,7 @@ import type { DetectionResult, DetectOptions, SystemCode } from "./types.js"
 import type { LoadStrategy } from "./loader.js"
 import { HostEngine } from "./engine/host.js"
 import { WasmEngine } from "./engine/wasm.js"
-import { IscLoadError as IscLoadErrorValue } from "./isc/types.js"
+import { UnsupportedOperationError } from "./errors.js"
 import type { Engine, LoadedMap } from "./engine/types.js"
 
 export {
@@ -143,9 +143,9 @@ function selectEngine(config: InterscriptConfig): Engine {
   return engine
 }
 
-/** The wasm facade's message for a map it cannot build (an ML funcall map). */
+/** The wasm facade's refusal for a map it cannot run (an ML funcall map). */
 function isFuncallUnsupported(e: unknown): boolean {
-  return e instanceof IscLoadErrorValue && /unsupported: funcall/.test(e.message)
+  return e instanceof UnsupportedOperationError && /unsupported: funcall/.test(e.message)
 }
 
 class InterscriptRuntime {
