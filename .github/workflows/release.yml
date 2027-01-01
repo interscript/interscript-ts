@@ -80,7 +80,7 @@ jobs:
           else
             echo "tag=${{ github.ref_name }}" >> "$GITHUB_OUTPUT"
           fi
-      # Org supply-chain layer (SOTA-2027): attach the CycloneDX JSON SBOM
+      # Org supply-chain layer: attach the CycloneDX JSON SBOM
       # + sha256 sidecar (house sidecar pattern) to the release.
       # npm's built-in SBOM emitter over the reified tree (npm ci first,
       # same as the publish job). Emits schema 1.5 (npm's native).
